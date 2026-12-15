@@ -7,9 +7,11 @@
   POST /api/seller/product-reviews/reply/create — ответы на отзывы (createReplies)
 Официальной документации нет — API может измениться без предупреждения.
 """
+import json
 import os
 import re
 import time
+from pathlib import Path
 
 import httpx
 
@@ -17,6 +19,26 @@ API = "https://api-seller.uzum.uz/api"
 # Публичный client id фронтенда кабинета (b2b-front), не секрет пользователя.
 OAUTH_BASIC = os.getenv("UZUM_OAUTH_BASIC", "YjJiLWZyb250OmNsaWVudFNlY3JldA==")
 DELAY = float(os.getenv("UZUM_DELAY", "1.5"))
+TOKEN_FILE = Path(__file__).resolve().parent.parent / ".token.json"
+_cache = {}   # access, refresh, exp — одна сессия на весь процесс, без лишних входов
+
+
+def _load_cache():
+    if not _cache and TOKEN_FILE.exists():
+        try:
+            _cache.update(json.loads(TOKEN_FILE.read_text()))
+        except Exception:
+            pass
+
+
+def _save_cache(data):
+    _cache.update({"access": data["access_token"], "refresh": data.get("refresh_token", ""),
+                   "exp": time.time() + int(data.get("expires_in", 3600))})
+    old = os.umask(0o077)
+    try:
+        TOKEN_FILE.write_text(json.dumps(_cache))
+    finally:
+        os.umask(old)
 
 
 class UzumError(Exception):
@@ -38,22 +60,43 @@ class Uzum:
             headers={"Accept": "application/json", "Accept-Language": "ru-RU",
                      "Origin": "https://seller.uzum.uz", "Referer": "https://seller.uzum.uz/"},
         )
-        self._login(login or os.environ["UZUM_LOGIN"], password or os.environ["UZUM_PASSWORD"])
+        self._creds = (login or os.environ["UZUM_LOGIN"], password or os.environ["UZUM_PASSWORD"])
+        self._auth()
 
-    def _login(self, login, password):
-        r = self.http.post("/oauth/token", headers={"Authorization": f"Basic {OAUTH_BASIC}"},
-                           data={"grant_type": "password", "username": _login_name(login),
-                                 "password": password, "referer": ""})
+    def _token_request(self, form):
+        r = self.http.post("/oauth/token", headers={"Authorization": f"Basic {OAUTH_BASIC}"}, data=form)
         if r.status_code >= 400:
-            raise UzumError(f"Вход не удался: HTTP {r.status_code} {r.text[:300]}")
+            raise UzumError(f"Вход не удался: HTTP {r.status_code} {r.text[:200]}")
         data = r.json()
         if "access_token" not in data:
             raise UzumError(f"Вход: неожиданный ответ, поля {sorted(data)}")
-        self.http.headers["Authorization"] = f"Bearer {data['access_token']}"
+        _save_cache(data)
+
+    def _auth(self, force=False):
+        """Берёт сохранённый токен; если истёк — обновляет; пароль — только в крайнем случае."""
+        _load_cache()
+        if force or not _cache.get("access") or _cache.get("exp", 0) < time.time() + 120:
+            refreshed = False
+            if _cache.get("refresh") and not force:
+                try:
+                    self._token_request({"grant_type": "refresh_token", "refresh_token": _cache["refresh"]})
+                    refreshed = True
+                except UzumError as e:
+                    if "429" in str(e):
+                        raise
+            if not refreshed:
+                login, password = self._creds
+                self._token_request({"grant_type": "password", "username": _login_name(login),
+                                     "password": password, "referer": ""})
+        self.http.headers["Authorization"] = f"Bearer {_cache['access']}"
 
     def call(self, method, path, **kw):
         r = self.http.request(method, path, **kw)
         time.sleep(DELAY)
+        if r.status_code == 401:          # токен отозван — один повторный вход
+            self._auth(force=True)
+            r = self.http.request(method, path, **kw)
+            time.sleep(DELAY)
         if r.status_code == 429:
             raise UzumError("429: Uzum временно ограничил запросы")
         if r.status_code >= 400:
