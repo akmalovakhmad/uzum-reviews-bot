@@ -174,7 +174,7 @@ def miniapp_sync():
     if not miniapp.enabled():
         return
     try:
-        miniapp.sync(with_reviews=auto_enabled())
+        miniapp.sync(with_reviews=os.getenv("MINIAPP_CABINET", "1") == "1")
     except Exception as ex:
         print("miniapp sync:", ex, flush=True)
 

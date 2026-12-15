@@ -17,7 +17,8 @@ from bot import tg
 SETTINGS = tg.SETTINGS
 LOW_STOCK = int(os.getenv("LOW_STOCK", "3"))
 DAYS_RU = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-_last = {"snapshot": None, "reviews": None, "reviews_error": "ещё не загружались"}
+_last = {"snapshot": None, "reviews": None, "reviews_error": "ещё не загружались",
+         "chats": None, "chats_error": "ещё не загружались"}
 
 
 def enabled():
@@ -220,6 +221,41 @@ def load_reviews():
         print("reviews:", e, flush=True)
 
 
+def load_chats():
+    """Чаты без ответа + черновики ИИ (кэш по id сообщения)."""
+    from bot import chats
+    s = _settings()
+    skipped = set(s.get("chat_skipped", []))
+    drafts = s.get("chat_drafts", {})
+    try:
+        items = [c for c in chats.unanswered() if c["msg_id"] not in skipped]
+        made = 0
+        for c in items:
+            if c["msg_id"] not in drafts and made < 8:
+                try:
+                    drafts[c["msg_id"]] = chats.draft(c)
+                    made += 1
+                except Exception as e:
+                    print("chat draft:", e, flush=True)
+        live = {c["msg_id"] for c in items}
+        _save(chat_drafts={k: v for k, v in drafts.items() if k in live},
+              chat_cache={c["chat_id"]: c for c in items})
+        _last["chats"], _last["chats_error"] = items, None
+    except Exception as e:
+        _last["chats_error"] = str(e)[:200]
+        print("chats:", e, flush=True)
+
+
+def _chats_block():
+    s = _settings()
+    drafts, skipped = s.get("chat_drafts", {}), set(s.get("chat_skipped", []))
+    items = [{"chat_id": c["chat_id"], "msg_id": c["msg_id"], "customer": c["customer"], "name": c["name"],
+              "time": c["time"], "history": [{"who": w, "text": t} for w, t in c["history"] if t],
+              "draft": drafts.get(c["msg_id"], "")}
+             for c in (_last["chats"] or []) if c["msg_id"] not in skipped]
+    return {"available": _last["chats"] is not None, "error": _last["chats_error"], "items": items}
+
+
 def _reviews_block():
     drafts = _settings().get("drafts", {})
     skipped = set(map(str, _settings().get("skipped", [])))
@@ -235,6 +271,7 @@ def build(with_reviews=False):
     orders, counts, nearest = _orders(api)
     if with_reviews:
         load_reviews()
+        load_chats()
     allowed = [x.strip() for x in (os.environ["TELEGRAM_CHAT_ID"] + "," + os.getenv("MINIAPP_USERS", "")).split(",")
                if x.strip()]
     snap = {
@@ -246,6 +283,7 @@ def build(with_reviews=False):
         "orders": orders, "orders_count": counts, "nearest_deadline": nearest,
         "stocks": _stocks(api),
         "reviews": _reviews_block(),
+        "chats": _chats_block(),
     }
     _last["snapshot"] = snap
     return snap
@@ -256,6 +294,7 @@ def push(snap=None):
     if snap is None:
         return
     snap["reviews"] = _reviews_block()
+    snap["chats"] = _chats_block()
     r = store("put_snapshot", snapshot=snap)
     if not r.get("ok"):
         raise RuntimeError(f"Apps Script: {r}")
@@ -296,6 +335,23 @@ def process_actions(with_reviews_on_refresh=True):
                     drafts[rid] = write_reply(rv, hint=drafts.get(rid, ""))
                     _save(drafts=drafts)
                     changed = True
+            elif t in ("send_chat", "skip_chat", "regenerate_chat"):
+                from bot import chats
+                cid = str(act.get("chat_id") or "")
+                chat = next((c for c in (_last["chats"] or []) if str(c["chat_id"]) == cid), None)
+                if t == "send_chat":
+                    chats.send(cid, act.get("text") or "")
+                    _last["chats"] = [c for c in (_last["chats"] or []) if str(c["chat_id"]) != cid]
+                    tg.notify("✅ Ответ покупателю отправлен из мини-приложения")
+                elif t == "skip_chat" and chat:
+                    s = _settings()
+                    _save(chat_skipped=(s.get("chat_skipped", []) + [chat["msg_id"]])[-3000:])
+                elif t == "regenerate_chat" and chat:
+                    s = _settings()
+                    d = s.get("chat_drafts", {})
+                    d[chat["msg_id"]] = chats.draft(chat, hint=d.get(chat["msg_id"], ""))
+                    _save(chat_drafts=d)
+                changed = True
             elif t == "refresh":
                 full = True
         except Exception as e:

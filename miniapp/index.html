@@ -63,8 +63,8 @@ textarea{width:100%;min-height:110px;background:#0E0E13;border:1px solid #7000FF
 .empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:14px;line-height:1.5}
 .skeleton{background:linear-gradient(90deg,#15151B 0%,#1E1E26 50%,#15151B 100%);background-size:200% 100%;animation:sh 1.2s infinite;border-radius:22px}
 @keyframes sh{to{background-position:-200% 0}}
-nav.tabs{position:fixed;left:16px;right:16px;bottom:calc(16px + var(--safe-bottom));max-width:528px;margin:0 auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px;border-radius:24px;background:#1B1B22E6;border:1px solid #FFFFFF14;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 12px 40px #00000080;z-index:10}
-nav.tabs button{min-height:52px;border:0;border-radius:18px;background:transparent;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:600 11px Onest,sans-serif;cursor:pointer;position:relative;transition:background .2s,color .2s}
+nav.tabs{position:fixed;left:12px;right:12px;bottom:calc(16px + var(--safe-bottom));max-width:536px;margin:0 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:6px;border-radius:24px;background:#1B1B22E6;border:1px solid #FFFFFF14;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 12px 40px #00000080;z-index:10}
+nav.tabs button{min-height:52px;border:0;border-radius:18px;background:transparent;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:600 10.5px Onest,sans-serif;padding:0 2px;cursor:pointer;position:relative;transition:background .2s,color .2s}
 nav.tabs button[aria-current=page]{background:var(--violet);color:#fff}
 nav.tabs .dot{position:absolute;top:8px;right:calc(50% - 16px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--lime);color:#0B0B0F;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .toast{position:fixed;left:50%;bottom:calc(96px + var(--safe-bottom));transform:translateX(-50%) translateY(20px);opacity:0;background:#F4F4F6;color:#0B0B0F;padding:10px 16px;border-radius:14px;font-size:13px;font-weight:600;transition:.25s;z-index:20;pointer-events:none;max-width:90vw}
@@ -83,7 +83,7 @@ const tg = window.Telegram?.WebApp;
 const LOGO = '/logo.jpg';
 const I = {
  chart:'<path d="M4 19V9M10 19V5M16 19v-6M21 19H3"/>', bag:'<path d="M5 8h14l-1 12H6z"/><path d="M9 8a3 3 0 0 1 6 0"/>',
- box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>', chat:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+ box:'<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>', chat:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>', star:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
  refresh:'<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>', spark:'<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  arrow:'<path d="M9 6l6 6-6 6"/>', sheet:'<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M4 9h16M4 15h16M10 3v18"/>',
@@ -128,7 +128,8 @@ function vMain(d) {
   const attn = [
     ['orders', 'clock', 'var(--violet-soft)', '#7000FF2E', 'Ждут сборки', d.orders_count.CREATED ? `Ближайший срок: ${esc(d.nearest_deadline || '—')}` : 'Новых заказов нет', d.orders_count.CREATED],
     ['stocks', 'box', 'var(--red)', '#FF8A8A1F', 'Закончились', `${d.stocks.out.length} SKU без остатка`, d.stocks.out.length],
-    ['reviews', 'spark', 'var(--lime)', '#C6F4321A', 'Отзывы без ответа', d.reviews.available ? 'ИИ подготовил ответы' : 'Нет связи с кабинетом', d.reviews.items.length],
+    ['reviews', 'star', 'var(--amber)', '#FFC8611A', 'Отзывы без ответа', d.reviews.available ? 'ИИ подготовил ответы' : 'Нет связи с кабинетом', d.reviews.items.length],
+    ['chats', 'chat', 'var(--lime)', '#C6F4321A', 'Сообщения покупателей', d.chats?.available ? 'Ждут ответа' : 'Нет связи с кабинетом', d.chats?.items?.length || 0],
   ];
   return `${topBar(d.shop.name, 'Магазин на Uzum')}
   ${seg([['today', 'Сегодня'], ['yesterday', 'Вчера'], ['d7', '7 дней'], ['d30', '30 дней']], S.period, 'setPeriod')}
@@ -232,8 +233,53 @@ function vReviews(d) {
   }).join('');
 }
 
-const VIEWS = { main: vMain, orders: vOrders, stocks: vStocks, reviews: vReviews };
-const TABS = [['main', 'Сводка', 'chart'], ['orders', 'Заказы', 'bag'], ['stocks', 'Остатки', 'box'], ['reviews', 'Отзывы', 'chat']];
+function vChats(d) {
+  const c = d.chats || { available: false, items: [] };
+  const head = topBar('Чаты', 'Сообщения покупателей');
+  if (!c.available) return head + `<div class="card empty">Сейчас нет связи с кабинетом Uzum, поэтому чаты не загружаются.<br><small style="color:var(--dim)">${esc(c.error || '')}</small></div>`;
+  if (!c.items.length) return head + '<div class="card empty">Все покупатели получили ответ 🎉</div>';
+  return head + c.items.map(x => {
+    const key = 'c' + x.chat_id, pend = S.pending[key], ed = S.editing === key;
+    return `<article class="card fade" style="border-radius:26px;padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;align-items:center;gap:10px"><span aria-hidden="true" style="width:40px;height:40px;border-radius:50%;background:#1F2B12;color:var(--lime);display:flex;align-items:center;justify-content:center;font-weight:700">${esc((x.customer || 'П')[0])}</span>
+    <div style="flex:1;min-width:0"><b style="font-size:14px;font-weight:600">${esc(x.customer)}</b><div style="font-size:12px;color:var(--muted)">${esc(x.time)}${x.name ? ' · ' + esc(x.name) : ''}</div></div>${chip('Без ответа', 'var(--amber)', '#FFC8611F')}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${x.history.slice(-5).map(h => h.who === 'Покупатель'
+      ? `<p style="align-self:flex-start;max-width:85%;background:#22222B;border-radius:16px 16px 16px 4px;padding:8px 12px;font-size:14px;line-height:1.45;white-space:pre-line">${esc(h.text)}</p>`
+      : `<p style="align-self:flex-end;max-width:85%;background:#2B2240;color:#EDE6FF;border-radius:16px 16px 4px 16px;padding:8px 12px;font-size:14px;line-height:1.45;white-space:pre-line">${esc(h.text)}</p>`).join('')}</div>
+    <div style="border-radius:20px;padding:14px;background:#7000FF1F;border:1px solid #7000FF55;display:flex;flex-direction:column;gap:8px">
+      <span style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--violet-soft)">${ic('spark', 16, 2)}Ответ ИИ · ${ed ? 'редактирование' : 'черновик'}</span>
+      ${ed ? `<textarea id="ed-${key}" aria-label="Текст ответа">${esc(x.draft)}</textarea>` : `<p style="font-size:14px;line-height:1.55;color:#F1EAFF">${esc(x.draft || 'Черновик готовится…')}</p>`}
+    </div>
+    ${pend ? `<div class="btn ghost" style="cursor:default">${ic('clock', 18)}${esc(pend)}</div>` : `<div style="display:flex;gap:8px">
+      <button class="btn lime" style="flex:1;min-height:52px" onclick="actChat('send_chat','${esc(x.chat_id)}')">${ic('send', 18, 2.2)}Отправить</button>
+      ${ed ? `<button class="btn ghost" style="width:52px;min-height:52px" aria-label="Отменить правку" onclick="S.editing=null;render()">${ic('x', 20, 2)}</button>` : `
+      <button class="btn violet" style="width:52px;min-height:52px" aria-label="Другой вариант" onclick="actChat('regenerate_chat','${esc(x.chat_id)}')">${ic('refresh', 20, 2)}</button>
+      <button class="btn ghost" style="width:52px;min-height:52px" aria-label="Изменить текст" onclick="S.editing='${key}';render()">${ic('edit', 20, 2)}</button>
+      <button class="btn danger" style="width:52px;min-height:52px" aria-label="Пропустить" onclick="actChat('skip_chat','${esc(x.chat_id)}')">${ic('x', 20, 2)}</button>`}
+    </div>`}</article>`;
+  }).join('');
+}
+async function actChat(type, chatId) {
+  const key = 'c' + chatId, item = S.data.chats.items.find(x => String(x.chat_id) === String(chatId));
+  const text = type === 'send_chat' ? (document.getElementById('ed-' + key)?.value ?? item?.draft) : null;
+  if (type === 'send_chat' && !text?.trim()) return toast('Ответ пустой');
+  const before = item?.draft;
+  S.pending[key] = { send_chat: 'Отправляю покупателю…', skip_chat: 'Пропускаю…', regenerate_chat: 'ИИ пишет другой вариант…' }[type];
+  S.editing = null; render();
+  try {
+    await api('/api/action', { type, chat_id: chatId, text });
+    try { tg?.HapticFeedback?.notificationOccurred('success'); } catch (e) {}
+    toast(type === 'send_chat' ? 'Ответ уйдёт в течение минуты' : 'Принято');
+    let n = 0;
+    const t = setInterval(async () => {
+      n++; await load(true);
+      const still = S.data?.chats?.items.find(x => String(x.chat_id) === String(chatId));
+      if (!still || (type === 'regenerate_chat' && still.draft !== before) || n > 12) { delete S.pending[key]; clearInterval(t); render(); }
+    }, 10000);
+  } catch (e) { delete S.pending[key]; render(); toast('Ошибка: ' + e.message); }
+}
+const VIEWS = { main: vMain, orders: vOrders, stocks: vStocks, reviews: vReviews, chats: vChats };
+const TABS = [['main', 'Сводка', 'chart'], ['orders', 'Заказы', 'bag'], ['stocks', 'Остатки', 'box'], ['reviews', 'Отзывы', 'star'], ['chats', 'Чаты', 'chat']];
 function render() {
   const app = document.getElementById('app');
   if (S.err) {
@@ -242,7 +288,7 @@ function render() {
   } else if (!S.data) {
     app.innerHTML = '<div class="skeleton" style="height:44px"></div><div class="skeleton" style="height:48px"></div><div class="skeleton" style="height:170px"></div><div class="skeleton" style="height:160px"></div>';
   } else app.innerHTML = VIEWS[S.tab](S.data);
-  const d = S.data, badge = { orders: d?.orders_count?.CREATED, stocks: d?.stocks?.out?.length, reviews: d?.reviews?.items?.length };
+  const d = S.data, badge = { orders: d?.orders_count?.CREATED, stocks: d?.stocks?.out?.length, reviews: d?.reviews?.items?.length, chats: d?.chats?.items?.length };
   document.getElementById('tabs').innerHTML = TABS.map(([k, l, i]) => `<button aria-current="${k === S.tab ? 'page' : 'false'}" onclick="go('${k}')">${ic(i, 20)}${l}${badge[k] && k !== S.tab ? `<span class="dot num">${badge[k] > 99 ? '99+' : badge[k]}</span>` : ''}</button>`).join('');
 }
 function renderList() {
