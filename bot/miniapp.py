@@ -60,28 +60,33 @@ def _sales(api):
     now = datetime.now()
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     items = api.sales(today - timedelta(days=30), now)
-    days = defaultdict(lambda: {"revenue": 0, "profit": 0, "qty": 0, "orders": set(), "canceled": 0})
+    days = defaultdict(lambda: {"revenue": 0, "profit": 0, "qty": 0, "orders": set(), "canceled": set()})
+    from bot.openapi import item_numbers
     for i in items:
         dt = _ts(i.get("date"))
         if not dt:
             continue
         d = days[dt.date()]
-        if i.get("status") == "CANCELED":
-            d["canceled"] += 1
+        canceled, qty, revenue, profit = item_numbers(i)
+        if canceled:
+            d["canceled"].add(i.get("orderId") or id(i))
             continue
-        qty = int(i.get("amount") or 0)
-        d["revenue"] += int(i.get("sellerPrice") or 0) * max(qty, 1)
-        d["profit"] += int(i.get("sellerProfit") or 0)
+        d["revenue"] += revenue
+        d["profit"] += profit
         d["qty"] += qty
         d["orders"].add(i.get("orderId"))
+    # заказы, отменённые целиком, не считаем в «Заказы»
+    for d in days.values():
+        d["orders"] -= d["canceled"]
 
     def agg(start, end):
         out = {"revenue": 0, "profit": 0, "qty": 0, "orders": 0, "canceled": 0}
         for day, v in days.items():
             if start <= day <= end:
-                for k in ("revenue", "profit", "qty", "canceled"):
+                for k in ("revenue", "profit", "qty"):
                     out[k] += v[k]
                 out["orders"] += len(v["orders"])
+                out["canceled"] += len(v["canceled"])
         return out
 
     t = today.date()

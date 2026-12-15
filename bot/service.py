@@ -112,6 +112,20 @@ def sheet_auto():
         print("sheet push:", ex, flush=True)
 
 
+@_openapi
+def cmd_rawsales(api):
+    import json as _j
+    from bot.openapi import today_range
+    start, end = today_range(1)
+    items = api.sales(start, today_range(0)[1])
+    if not items:
+        tg.notify("За сегодня и вчера позиций продаж нет.")
+        return
+    for i in items[:3]:
+        clean = {k: v for k, v in i.items() if k not in ("productImage",)}
+        tg.notify("🔎 Позиция продажи (как её отдаёт Uzum):\n" + _j.dumps(clean, ensure_ascii=False, indent=1)[:3500])
+
+
 def cmd_app():
     from bot import miniapp
     if not os.getenv("MINIAPP_URL"):
@@ -223,7 +237,7 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app}
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},

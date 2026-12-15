@@ -121,6 +121,28 @@ class OpenApi:
         return out
 
 
+# ---------------------------------------------------------------------- разбор позиции продажи
+
+PRICE_FIELDS = ("sellerPrice", "sellPrice", "price", "priceWithDiscount", "fullPrice", "skuPrice")
+
+
+def item_numbers(i):
+    """(отменено?, кол-во без отмен и возвратов, выручка, прибыль) по одной позиции из /v1/finance/orders.
+    Отмена бывает статусом CANCELED, а бывает полем cancelled (сколько штук отменено) при прежнем статусе."""
+    amount = int(i.get("amount") or 0)
+    cancelled = int(i.get("cancelled") or 0)
+    returned = int(i.get("amountReturns") or 0)
+    qty = max(0, amount - cancelled - returned)
+    canceled = i.get("status") == "CANCELED" or (amount > 0 and qty == 0)
+    if canceled:
+        return True, 0, 0, 0
+    price = next((int(i[f]) for f in PRICE_FIELDS if i.get(f)), 0)
+    profit = int(i.get("sellerProfit") or 0)
+    if amount and qty < amount:          # частичная отмена — прибыль пропорционально
+        profit = round(profit * qty / amount)
+    return False, qty, price * qty, profit
+
+
 # ---------------------------------------------------------------------- тексты для Telegram
 
 def fmt_order(o):
@@ -151,18 +173,20 @@ def sales_report(api, days_back=0):
     e = html.escape
     start, end = today_range(days_back)
     items = api.sales(start, end)
-    active = [i for i in items if i.get("status") != "CANCELED"]
-    qty = sum(int(i.get("amount") or 0) for i in active)
-    revenue = sum(int(i.get("sellerPrice") or 0) * int(i.get("amount") or 1) for i in active)
-    profit = sum(int(i.get("sellerProfit") or 0) for i in active)
-    canceled = len(items) - len(active)
-    top = {}
-    for i in active:
+    qty = revenue = profit = 0
+    canceled_orders, top = set(), {}
+    for i in items:
+        c, q, rv, pr = item_numbers(i)
+        if c:
+            canceled_orders.add(i.get("orderId") or id(i))
+            continue
+        qty += q; revenue += rv; profit += pr
         t = i.get("productTitle") or i.get("skuTitle") or "товар"
-        top[t] = top.get(t, 0) + int(i.get("amount") or 0)
+        top[t] = top.get(t, 0) + q
+    canceled = len(canceled_orders)
     medals = ["🥇", "🥈", "🥉", "4.", "5."]
     top_txt = "\n".join(f"{medals[n]} {e(t[:48])} — <b>{q} шт.</b>"
-                         for n, (t, q) in enumerate(sorted(top.items(), key=lambda x: -x[1])[:5]))
+                         for n, (t, q) in enumerate(sorted(top.items(), key=lambda x: -x[1])[:5]) if q)
     day = "сегодня" if days_back == 0 else start.strftime("%d.%m")
     text = (f"📊 <b>Продажи за {day}</b>\n\n"
             f"<code>Продано  </code> <b>{qty} шт.</b>\n"
