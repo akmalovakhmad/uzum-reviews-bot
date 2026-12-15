@@ -28,6 +28,18 @@ def handle(update, commands=None):
         return _save_icons(m)
 
     parent = m.get("reply_to_message")
+    if parent and text and "CHAT:" in (parent.get("text") or ""):
+        from bot import chats
+        cid, _ = chats.parse(parent.get("text", ""))
+        if any(mark in parent.get("text", "") for mark in DONE_MARKS):
+            return
+        try:
+            chats.send(cid, text)
+            _done_chat(parent, text, "✅ Отправлен ваш вариант")
+            tg.react(m["chat"]["id"], m["message_id"], "👍")
+        except Exception as ex:
+            tg.notify(f"⚠️ Не получилось отправить в чат: {ex}")
+        return
     if parent and text:
         rid, _, review = tg.parse_draft(parent.get("text", ""))
         if not rid:
@@ -89,6 +101,8 @@ def _callback(cq):
     if any(mark in text for mark in DONE_MARKS):
         tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Уже обработано")
         return
+    if action in ("csend", "cagain", "cskip"):
+        return _chat_callback(cq, msg, action, rid, text)
     _, reply, review = tg.parse_draft(text)
     try:
         if action == "send":
@@ -119,3 +133,40 @@ def _done(msg, review, reply, status):
     tg.api("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
            text=tg.done_text(review, reply, status), parse_mode="HTML",
            reply_markup={"inline_keyboard": []})
+
+
+def _done_chat(msg, reply, status):
+    import html as _h
+    head = (msg.get("text") or "").split("\n", 1)[0]
+    tg.api("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
+           text=f"<b>{status}</b> · {_h.escape(head)}\n<blockquote expandable>{_h.escape(reply)}</blockquote>",
+           parse_mode="HTML", reply_markup={"inline_keyboard": []})
+
+
+def _chat_callback(cq, msg, action, chat_id, text):
+    from bot import chats
+    _, reply = chats.parse(text)
+    try:
+        if action == "csend":
+            chats.send(chat_id, reply)
+            _done_chat(msg, reply, "✅ Отправлено")
+            tg.react(msg["chat"]["id"], msg["message_id"], "👍")
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="✅ Ответ отправлен покупателю")
+        elif action == "cskip":
+            _done_chat(msg, reply, "🙈 Пропущено")
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Пропущено")
+        elif action == "cagain":
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="✍️ Пишу другой вариант…")
+            chat = chats._settings().get("chat_cache", {}).get(chat_id)
+            if not chat:
+                tg.notify("Этот чат уже не в списке неотвеченных.")
+                return
+            new = chats.draft(chat, hint=reply)
+            tg.api("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
+                   text=chats.card(chat, new), parse_mode="HTML", reply_markup=chats.buttons(chat_id, new))
+    except Exception as ex:
+        try:
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Ошибка")
+        except Exception:
+            pass
+        tg.notify(f"⚠️ Чат: не получилось ({action}): {ex}")

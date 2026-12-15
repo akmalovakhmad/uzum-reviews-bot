@@ -144,6 +144,23 @@ def cmd_rawphoto(api):
     tg.notify("🖼 Фото в карточке товара (как отдаёт Uzum):\n" + _j.dumps(out, ensure_ascii=False, indent=1)[:3500])
 
 
+def cmd_chats():
+    tg.send("💬 Проверяю чаты…")
+    try:
+        from bot import chats
+        chats.check_new(notify_empty=True)
+    except Exception as ex:
+        tg.notify(f"⚠️ Чаты: {ex}")
+
+
+def chats_auto():
+    try:
+        from bot import chats
+        chats.check_new()
+    except Exception as ex:
+        print("chats:", ex, flush=True)
+
+
 def cmd_app():
     from bot import miniapp
     if not os.getenv("MINIAPP_URL"):
@@ -255,7 +272,8 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/rawphoto": cmd_rawphoto}
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/rawphoto": cmd_rawphoto,
+                "/chats": cmd_chats}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
@@ -266,6 +284,7 @@ def main():
             {"command": "sheet", "description": "Обновить таблицу закончившихся товаров"},
             {"command": "notify_on", "description": "Уведомлять о новых заказах"},
             {"command": "notify_off", "description": "Не уведомлять о новых заказах"},
+            {"command": "chats", "description": "Сообщения покупателей без ответа"},
             {"command": "check", "description": "Проверить отзывы сейчас"},
             {"command": "status", "description": "Последняя проверка и режим"},
             {"command": "auto_on", "description": "Включить автопроверку (каждые 30 мин)"},
@@ -284,13 +303,15 @@ def main():
             "<b>Магазин</b>\n<blockquote>/orders — заказы на сборку\n/sales — продажи сегодня\n"
             "/yesterday — продажи вчера\n/stocks — остатки\n/notify_on — уведомления о заказах</blockquote>\n"
             "<b>Отзывы</b>\n<blockquote>/check — проверить сейчас\n/status — состояние\n"
-            "/auto_on, /auto_off — автопроверка</blockquote>\n"
+            "/auto_on, /auto_off — автопроверка отзывов и чатов</blockquote>\n"
+            "<b>Чаты</b>\n<blockquote>/chats — сообщения покупателей без ответа</blockquote>\n"
             "🎨 /icons — свои Premium-эмодзи на кнопках")
     offset = None
     next_check = time.time() + CHECK_MINUTES * 60   # при запуске сам не заходит
     next_orders = time.time() + 30
     next_sheet = time.time() + 120
     next_app = time.time() + 15
+    next_chats = time.time() + 60
     next_actions = time.time() + 40
     try:
         from bot import miniapp
@@ -301,6 +322,10 @@ def main():
         if time.time() >= next_app:
             miniapp_sync()   # данные для мини-приложения
             next_app = time.time() + int(os.getenv("MINIAPP_MINUTES", "10")) * 60
+        if time.time() >= next_chats:
+            if auto_enabled():
+                chats_auto()   # новые сообщения покупателей — вместе с автопроверкой отзывов
+            next_chats = time.time() + int(os.getenv("CHAT_MINUTES", "3")) * 60
         if time.time() >= next_actions:
             miniapp_actions()   # нажатия кнопок в мини-приложении
             next_actions = time.time() + 30
@@ -316,7 +341,7 @@ def main():
                 check()
             next_check = time.time() + CHECK_MINUTES * 60
         try:
-            wait = max(1, min(50, int(min(next_check, next_orders, next_sheet, next_app, next_actions) - time.time())))
+            wait = max(1, min(50, int(min(next_check, next_orders, next_sheet, next_app, next_actions, next_chats) - time.time())))
             params = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
             if offset:
                 params["offset"] = offset
