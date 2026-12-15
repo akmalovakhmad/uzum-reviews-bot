@@ -45,6 +45,21 @@ class UzumError(Exception):
     pass
 
 
+def _why(r):
+    """Короткая понятная причина вместо HTML-страницы."""
+    t = r.text or ""
+    if "Just a moment" in t or "cf-chl" in t or r.headers.get("cf-mitigated") == "challenge":
+        return ("защита Uzum (Cloudflare) временно не пускает сервер. "
+                "Это проходит со временем — попробуйте /check через несколько часов, не чаще")
+    if r.status_code == 429:
+        return "слишком много запросов, Uzum временно ограничил доступ — подождите час"
+    if r.status_code in (400, 401):
+        return "неверный логин или пароль Uzum (проверьте /opt/uzum-bot/.env)"
+    if "<html" in t[:300].lower():
+        return "Uzum вернул HTML-страницу вместо данных"
+    return t[:200]
+
+
 def _login_name(login: str) -> str:
     login = login.strip()
     if "@" in login:
@@ -66,7 +81,7 @@ class Uzum:
     def _token_request(self, form):
         r = self.http.post("/oauth/token", headers={"Authorization": f"Basic {OAUTH_BASIC}"}, data=form)
         if r.status_code >= 400:
-            raise UzumError(f"Вход не удался: HTTP {r.status_code} {r.text[:200]}")
+            raise UzumError(f"Вход не удался (HTTP {r.status_code}): {_why(r)}")
         data = r.json()
         if "access_token" not in data:
             raise UzumError(f"Вход: неожиданный ответ, поля {sorted(data)}")
@@ -100,7 +115,7 @@ class Uzum:
         if r.status_code == 429:
             raise UzumError("429: Uzum временно ограничил запросы")
         if r.status_code >= 400:
-            raise UzumError(f"{method} {path} → {r.status_code}: {r.text[:600]}")
+            raise UzumError(f"{method} {path} → {r.status_code}: {_why(r)}")
         return r.json() if r.content else None
 
     # ------------------------------------------------------------------ магазины
