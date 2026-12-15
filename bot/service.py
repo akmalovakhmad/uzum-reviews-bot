@@ -79,6 +79,16 @@ def chat_probe():
 def main():
     commands = {"/check": manual_check, "/status": show_status, "/chatprobe": chat_probe,
                 "/auto_on": auto_on, "/auto_off": auto_off}
+    try:   # меню команд у кнопки «/» в Telegram
+        tg.api("setMyCommands", commands=[
+            {"command": "check", "description": "Проверить отзывы сейчас"},
+            {"command": "status", "description": "Последняя проверка и режим"},
+            {"command": "auto_on", "description": "Включить автопроверку (каждые 30 мин)"},
+            {"command": "auto_off", "description": "Выключить автопроверку"},
+            {"command": "chatprobe", "description": "Поиск адресов чатов (только чтение)"},
+        ])
+    except Exception as e:
+        print("setMyCommands:", e, flush=True)
     try:
         tg.api("deleteWebhook")          # используем опрос, а не webhook
     except Exception as e:
