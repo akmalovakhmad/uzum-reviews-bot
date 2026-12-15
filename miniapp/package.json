@@ -1,0 +1,6 @@
+{
+  "name": "uzum-miniapp",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" }
+}

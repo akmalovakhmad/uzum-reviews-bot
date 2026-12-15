@@ -200,6 +200,7 @@ def normalize(r):
         "characteristics": _chars(first(r, "characteristics", "sku.characteristics")),
         "customer": first(r, "customerName", "customer.name", "authorName", "author") or "",
         "has_reply": has_reply,
+        "date": first(r, "dateCreated", "date"),
     }
 
 

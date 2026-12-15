@@ -112,6 +112,34 @@ def sheet_auto():
         print("sheet push:", ex, flush=True)
 
 
+def cmd_app():
+    from bot import miniapp
+    if not os.getenv("MINIAPP_URL"):
+        tg.send("📱 Мини-приложение ещё не подключено (нет MINIAPP_URL в .env).")
+        return
+    miniapp.send_open_button()
+
+
+def miniapp_sync():
+    from bot import miniapp
+    if not miniapp.enabled():
+        return
+    try:
+        miniapp.sync(with_reviews=auto_enabled())
+    except Exception as ex:
+        print("miniapp sync:", ex, flush=True)
+
+
+def miniapp_actions():
+    from bot import miniapp
+    if not miniapp.enabled():
+        return
+    try:
+        miniapp.process_actions()
+    except Exception as ex:
+        print("miniapp actions:", ex, flush=True)
+
+
 def notify_on():
     set_setting(notify=True)
     tg.notify(f"🔔 Уведомления о новых заказах включены (проверка каждые {ORDERS_MINUTES} мин, "
@@ -195,9 +223,10 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet}
+                "/sheet": cmd_sheet, "/app": cmd_app}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
+            {"command": "app", "description": "Открыть мини-приложение магазина"},
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
             {"command": "sales", "description": "Продажи за сегодня"},
             {"command": "yesterday", "description": "Продажи за вчера"},
@@ -229,7 +258,20 @@ def main():
     next_check = time.time() + CHECK_MINUTES * 60   # при запуске сам не заходит
     next_orders = time.time() + 30
     next_sheet = time.time() + 120
+    next_app = time.time() + 15
+    next_actions = time.time() + 40
+    try:
+        from bot import miniapp
+        miniapp.setup_menu_button()
+    except Exception as ex:
+        print("menu button:", ex, flush=True)
     while True:
+        if time.time() >= next_app:
+            miniapp_sync()   # данные для мини-приложения
+            next_app = time.time() + int(os.getenv("MINIAPP_MINUTES", "10")) * 60
+        if time.time() >= next_actions:
+            miniapp_actions()   # нажатия кнопок в мини-приложении
+            next_actions = time.time() + 30
         if time.time() >= next_sheet:
             sheet_auto()   # таблица закончившихся товаров — раз в 2 часа
             next_sheet = time.time() + 2 * 3600
@@ -242,7 +284,7 @@ def main():
                 check()
             next_check = time.time() + CHECK_MINUTES * 60
         try:
-            wait = max(1, min(50, int(min(next_check, next_orders, next_sheet) - time.time())))
+            wait = max(1, min(50, int(min(next_check, next_orders, next_sheet, next_app, next_actions) - time.time())))
             params = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
             if offset:
                 params["offset"] = offset

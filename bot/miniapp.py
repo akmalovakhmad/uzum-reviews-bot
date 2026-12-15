@@ -1,0 +1,314 @@
+"""Мини-приложение Telegram: сбор данных и выполнение действий.
+
+Схема (на сервере не открывается ни одного входящего порта):
+  бот (VPS) → снимок данных → Google Apps Script (хранилище) ← Vercel API ← мини-приложение
+  мини-приложение → Vercel API → очередь действий в Apps Script → бот забирает и выполняет.
+"""
+import json
+import os
+import time
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+import httpx
+
+from bot import tg
+
+SETTINGS = tg.SETTINGS
+LOW_STOCK = int(os.getenv("LOW_STOCK", "3"))
+DAYS_RU = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+_last = {"snapshot": None, "reviews": None, "reviews_error": "ещё не загружались"}
+
+
+def enabled():
+    return bool(os.getenv("MINIAPP_URL") and os.getenv("SHEETS_WEBHOOK_URL"))
+
+
+def _settings():
+    try:
+        return json.loads(SETTINGS.read_text())
+    except Exception:
+        return {}
+
+
+def _save(**kw):
+    s = _settings()
+    s.update(kw)
+    SETTINGS.write_text(json.dumps(s))
+
+
+def store(kind, **extra):
+    r = httpx.post(os.environ["SHEETS_WEBHOOK_URL"], timeout=60, follow_redirects=True,
+                   content=json.dumps({"secret": os.getenv("SHEETS_SECRET", ""), "kind": kind, **extra}),
+                   headers={"Content-Type": "text/plain"})
+    try:
+        return r.json()
+    except Exception:
+        raise RuntimeError(f"Apps Script: {r.status_code} {r.text[:150]}")
+
+
+# ---------------------------------------------------------------- сбор данных
+
+def _ts(ms):
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000)
+    except Exception:
+        return None
+
+
+def _sales(api):
+    now = datetime.now()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    items = api.sales(today - timedelta(days=30), now)
+    days = defaultdict(lambda: {"revenue": 0, "profit": 0, "qty": 0, "orders": set(), "canceled": 0})
+    for i in items:
+        dt = _ts(i.get("date"))
+        if not dt:
+            continue
+        d = days[dt.date()]
+        if i.get("status") == "CANCELED":
+            d["canceled"] += 1
+            continue
+        qty = int(i.get("amount") or 0)
+        d["revenue"] += int(i.get("sellerPrice") or 0) * max(qty, 1)
+        d["profit"] += int(i.get("sellerProfit") or 0)
+        d["qty"] += qty
+        d["orders"].add(i.get("orderId"))
+
+    def agg(start, end):
+        out = {"revenue": 0, "profit": 0, "qty": 0, "orders": 0, "canceled": 0}
+        for day, v in days.items():
+            if start <= day <= end:
+                for k in ("revenue", "profit", "qty", "canceled"):
+                    out[k] += v[k]
+                out["orders"] += len(v["orders"])
+        return out
+
+    t = today.date()
+    p = {"today": agg(t, t), "yesterday": agg(t - timedelta(1), t - timedelta(1)),
+         "d7": agg(t - timedelta(6), t), "d30": agg(t - timedelta(29), t)}
+    before = agg(t - timedelta(2), t - timedelta(2))
+    prev7 = agg(t - timedelta(13), t - timedelta(7))
+    for key, base in (("today", p["yesterday"]), ("yesterday", before), ("d7", prev7)):
+        if base["revenue"]:
+            p[key]["delta_pct"] = round((p[key]["revenue"] - base["revenue"]) * 100 / base["revenue"])
+    daily = [{"label": DAYS_RU[(t - timedelta(6 - n)).weekday()],
+              "revenue": days[t - timedelta(6 - n)]["revenue"] if (t - timedelta(6 - n)) in days else 0}
+             for n in range(7)]
+    return p, daily
+
+
+def _first(d, *keys):
+    for k in keys:
+        cur = d
+        for part in k.split("."):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        if cur not in (None, "", [], {}):
+            return cur
+    return None
+
+
+def _image(x):
+    img = _first(x, "previewImage", "image", "productImage.photo.240.high", "productImage.photo.480.high",
+                 "photo.photo.240.high", "productImage", "photo")
+    return img if isinstance(img, str) and img.startswith("http") else None
+
+
+def _orders(api):
+    out, counts, nearest = [], {}, None
+    for st in ("CREATED", "PACKING", "PENDING_DELIVERY", "DELIVERING"):
+        try:
+            lst = api.orders(st)
+        except Exception as e:
+            print("orders", st, e, flush=True)
+            lst = []
+        counts[st] = len(lst)
+        for o in lst[:30]:
+            until, left = None, None
+            if o.get("acceptUntil"):
+                try:
+                    dt = datetime.fromisoformat(o["acceptUntil"].replace("Z", "+00:00")).astimezone()
+                    until = dt.strftime("%d.%m %H:%M")
+                    left = round((dt.timestamp() - time.time()) / 3600, 1)
+                    if st == "CREATED" and (nearest is None or dt.timestamp() < nearest[0]):
+                        nearest = (dt.timestamp(), until)
+                except ValueError:
+                    until = o["acceptUntil"]
+            out.append({"id": o.get("id"), "scheme": o.get("scheme") or "", "status": st, "price": o.get("price") or 0,
+                        "accept_until": until, "hours_left": left,
+                        "items": [{"title": _first(i, "productTitle", "skuTitle", "title") or "Товар",
+                                   "qty": _first(i, "amount", "quantity") or 1, "image": _image(i)}
+                                  for i in (o.get("orderItems") or [])[:6]]})
+    counts["DELIVERING"] = counts.pop("DELIVERING", 0) + counts.pop("PENDING_DELIVERY", 0)
+    return out, counts, nearest[1] if nearest else None
+
+
+def _stocks(api):
+    s = _settings()
+    since = s.get("oos_since", {})
+    now = datetime.now().strftime("%d.%m.%Y")
+    out, low, total = [], [], 0
+    for p in api.products():
+        for sku in p.get("skuList") or []:
+            if sku.get("archived"):
+                continue
+            total += 1
+            sid = str(sku.get("skuId"))
+            fbo, fbs = int(sku.get("quantityActive") or 0), int(sku.get("quantityFbs") or 0)
+            per_day = float(sku.get("avgdsales") or 0)
+            row = {"sku": sid, "title": sku.get("productTitle") or p.get("title") or "",
+                   "variant": sku.get("skuTitle") or "", "code": sku.get("sellerItemCode") or sku.get("article") or "",
+                   "barcode": str(sku.get("barcode") or ""), "fbo": fbo, "fbs": fbs,
+                   "image": sku.get("previewImage") or p.get("previewImg") or p.get("image")}
+            if fbo + fbs == 0:
+                row["since"] = since.setdefault(sid, now)
+                out.append(row)
+            else:
+                since.pop(sid, None)
+                if fbo + fbs <= LOW_STOCK:
+                    row["days_left"] = round((fbo + fbs) / per_day) if per_day > 0 else None
+                    low.append(row)
+    _save(oos_since=since)
+    return {"out": out, "low": low, "total": total}
+
+
+def _review_item(rv, drafts):
+    d = rv.get("date")
+    date = _ts(d).strftime("%d.%m.%Y") if isinstance(d, (int, float)) and _ts(d) else ""
+    return {"id": rv["id"], "rating": rv["rating"], "product": rv["product"], "variant": rv["characteristics"],
+            "customer": rv["customer"], "date": date, "content": rv["content"], "pros": rv["pros"],
+            "cons": rv["cons"], "draft": drafts.get(str(rv["id"]), "")}
+
+
+def load_reviews():
+    """Отзывы из кабинета (может быть закрыт защитой Uzum) + черновики ИИ."""
+    from bot.ai import write_reply
+    from bot.uzum import Uzum
+    s = _settings()
+    skipped = set(map(str, s.get("skipped", [])))
+    drafts = s.get("drafts", {})
+    try:
+        uz = Uzum()
+        ids = [x["id"] for x in uz.shops()]
+        reviews = [r for r in uz.unanswered(ids) if str(r["id"]) not in skipped]
+        made = 0
+        for rv in reviews:
+            if str(rv["id"]) not in drafts and made < 8:
+                try:
+                    drafts[str(rv["id"])] = write_reply(rv)
+                    made += 1
+                except Exception as e:
+                    print("draft:", e, flush=True)
+        live = {str(r["id"]) for r in reviews}
+        drafts = {k: v for k, v in drafts.items() if k in live}
+        _save(drafts=drafts)
+        _last["reviews"] = reviews
+        _last["reviews_error"] = None
+    except Exception as e:
+        _last["reviews_error"] = str(e)[:200]
+        print("reviews:", e, flush=True)
+
+
+def _reviews_block():
+    drafts = _settings().get("drafts", {})
+    skipped = set(map(str, _settings().get("skipped", [])))
+    items = [_review_item(r, drafts) for r in (_last["reviews"] or []) if str(r["id"]) not in skipped]
+    return {"available": _last["reviews"] is not None, "error": _last["reviews_error"], "items": items}
+
+
+def build(with_reviews=False):
+    from bot.openapi import OpenApi
+    api = OpenApi()
+    shops = api.shops()
+    periods, daily = _sales(api)
+    orders, counts, nearest = _orders(api)
+    if with_reviews:
+        load_reviews()
+    allowed = [x.strip() for x in (os.environ["TELEGRAM_CHAT_ID"] + "," + os.getenv("MINIAPP_USERS", "")).split(",")
+               if x.strip()]
+    snap = {
+        "config": {"bot_id": os.environ["TELEGRAM_BOT_TOKEN"].split(":")[0], "allowed_ids": allowed},
+        "updated_at": datetime.now().strftime("%d.%m %H:%M"),
+        "shop": {"name": os.getenv("SHOP_NAME") or (shops[0]["name"] if shops else "Магазин")},
+        "sheet_url": os.getenv("SHEET_URL", ""),
+        "periods": periods, "daily": daily,
+        "orders": orders, "orders_count": counts, "nearest_deadline": nearest,
+        "stocks": _stocks(api),
+        "reviews": _reviews_block(),
+    }
+    _last["snapshot"] = snap
+    return snap
+
+
+def push(snap=None):
+    snap = snap or _last["snapshot"]
+    if snap is None:
+        return
+    snap["reviews"] = _reviews_block()
+    r = store("put_snapshot", snapshot=snap)
+    if not r.get("ok"):
+        raise RuntimeError(f"Apps Script: {r}")
+
+
+def sync(with_reviews=False):
+    push(build(with_reviews))
+
+
+# ---------------------------------------------------------------- действия из приложения
+
+def process_actions(with_reviews_on_refresh=True):
+    r = store("get_actions")
+    acts = r.get("actions") or []
+    if not acts:
+        return 0
+    from bot.uzum import Uzum
+    done, changed, full = [], False, False
+    for a in acts:
+        act, rid = a["action"], str(a["action"].get("review_id") or "")
+        t = act.get("type")
+        try:
+            if t == "send_review":
+                Uzum().reply(rid, act.get("text") or "")
+                _last["reviews"] = [x for x in (_last["reviews"] or []) if str(x["id"]) != rid]
+                tg.notify(f"✅ Ответ на отзыв #{rid} отправлен из мини-приложения")
+                changed = True
+            elif t == "skip_review":
+                s = _settings()
+                _save(skipped=(s.get("skipped", []) + [rid])[-2000:])
+                changed = True
+            elif t == "regenerate_review":
+                from bot.ai import write_reply
+                rv = next((x for x in (_last["reviews"] or []) if str(x["id"]) == rid), None)
+                if rv:
+                    s = _settings()
+                    drafts = s.get("drafts", {})
+                    drafts[rid] = write_reply(rv, hint=drafts.get(rid, ""))
+                    _save(drafts=drafts)
+                    changed = True
+            elif t == "refresh":
+                full = True
+        except Exception as e:
+            tg.notify(f"⚠️ Мини-приложение: не получилось ({t} #{rid}): {e}")
+        done.append(a["id"])
+    store("ack_actions", ids=done)
+    if full:
+        sync(with_reviews=with_reviews_on_refresh)
+    elif changed:
+        push()
+    return len(done)
+
+
+def setup_menu_button():
+    url = os.getenv("MINIAPP_URL")
+    if not url:
+        return
+    tg.api("setChatMenuButton", chat_id=int(os.environ["TELEGRAM_CHAT_ID"]),
+           menu_button={"type": "web_app", "text": "Магазин", "web_app": {"url": url}})
+
+
+def send_open_button():
+    tg.api("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"],
+           text="📱 <b>Мини-приложение магазина</b>\nСводка, заказы, остатки и отзывы — в одном окне.",
+           parse_mode="HTML",
+           reply_markup={"inline_keyboard": [[{"text": "Открыть приложение", "style": "primary",
+                                               "web_app": {"url": os.environ["MINIAPP_URL"]}}]]})
