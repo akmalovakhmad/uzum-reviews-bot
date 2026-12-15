@@ -55,6 +55,9 @@ def handle(update, commands=None):
         commands[cmd]()
     elif cmd == "/start":
         tg.send("👋 <b>Бот магазина на Uzum</b>\nВсе команды — в меню слева от поля ввода.")
+    elif cmd:
+        tg.send(f"🤔 Не знаю команду <code>{cmd}</code>. Если она новая — обновите бота на сервере:\n"
+                "<code>cd /opt/uzum-bot &amp;&amp; git pull -q &amp;&amp; systemctl restart uzum-bot</code>")
 
 
 def _save_icons(m):
