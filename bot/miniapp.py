@@ -62,7 +62,8 @@ def _sales(api):
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     items = api.sales(today - timedelta(days=30), now)
     days = defaultdict(lambda: {"revenue": 0, "profit": 0, "qty": 0, "orders": set(), "canceled": set()})
-    from bot.openapi import item_numbers
+    from bot.openapi import item_numbers, photo_url
+    prod_days = []   # (дата, ключ товара, название, фото, qty, revenue, profit, orderId)
     for i in items:
         dt = _ts(i.get("date"))
         if not dt:
@@ -76,6 +77,9 @@ def _sales(api):
         d["profit"] += profit
         d["qty"] += qty
         d["orders"].add(i.get("orderId"))
+        key = str(i.get("productId") or i.get("productTitle") or i.get("skuTitle") or "?")
+        prod_days.append((dt.date(), key, i.get("productTitle") or i.get("skuTitle") or "Товар",
+                          photo_url(i.get("productImage")), qty, revenue, profit, i.get("orderId")))
     # заказы, отменённые целиком, не считаем в «Заказы»
     for d in days.values():
         d["orders"] -= d["canceled"]
@@ -98,6 +102,23 @@ def _sales(api):
     for key, base in (("today", p["yesterday"]), ("yesterday", before), ("d7", prev7)):
         if base["revenue"]:
             p[key]["delta_pct"] = round((p[key]["revenue"] - base["revenue"]) * 100 / base["revenue"])
+    def top(start, end, limit=15):
+        agg = {}
+        for day, key, title, img, qty, rev, prof, oid in prod_days:
+            if start <= day <= end:
+                a = agg.setdefault(key, {"title": title, "image": img, "qty": 0, "revenue": 0, "profit": 0,
+                                         "orders": set()})
+                a["qty"] += qty; a["revenue"] += rev; a["profit"] += prof; a["orders"].add(oid)
+                a["image"] = a["image"] or img
+        total = sum(a["revenue"] for a in agg.values()) or 1
+        rows = [{**{k: v for k, v in a.items() if k != "orders"}, "orders": len(a["orders"]),
+                 "share": round(a["revenue"] * 100 / total, 1)} for a in agg.values()]
+        return sorted(rows, key=lambda r: (-r["revenue"], -r["qty"]))[:limit]
+
+    tops = {"today": top(t, t), "yesterday": top(t - timedelta(1), t - timedelta(1)),
+            "d7": top(t - timedelta(6), t), "d30": top(t - timedelta(29), t)}
+    for k in p:
+        p[k]["top"] = tops[k]
     daily = [{"label": DAYS_RU[(t - timedelta(6 - n)).weekday()],
               "revenue": days[t - timedelta(6 - n)]["revenue"] if (t - timedelta(6 - n)) in days else 0}
              for n in range(7)]

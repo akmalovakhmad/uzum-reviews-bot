@@ -171,6 +171,22 @@ def cmd_rawchat():
         tg.notify(f"⚠️ Чаты: {ex}")
 
 
+@_openapi
+def cmd_top(api):
+    import html as _h
+    from bot import miniapp
+    from bot.openapi import money
+    periods, _ = miniapp._sales(api)
+    rows = periods["d7"].get("top") or []
+    if not rows:
+        tg.send("🏆 За 7 дней продаж не было.")
+        return
+    medals = ["🥇", "🥈", "🥉"] + [f"{n}." for n in range(4, 16)]
+    lines = [f"{medals[n]} <b>{_h.escape(r['title'][:50])}</b>\n    {r['qty']} шт. · {money(r['revenue'])} · {r['share']}%"
+             for n, r in enumerate(rows[:10])]
+    tg.send("🏆 <b>Топ товаров за 7 дней</b>\n\n" + "\n".join(lines), effect=tg.EFFECT_FIRE)
+
+
 def cmd_app():
     from bot import miniapp
     if not os.getenv("MINIAPP_URL"):
@@ -283,13 +299,15 @@ def main():
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
                 "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/rawphoto": cmd_rawphoto,
-                "/chats": cmd_chats, "/rawchat": cmd_rawchat}
+                "/chats": cmd_chats, "/rawchat": cmd_rawchat,
+                "/top": cmd_top}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
             {"command": "sales", "description": "Продажи за сегодня"},
             {"command": "yesterday", "description": "Продажи за вчера"},
+            {"command": "top", "description": "Топ товаров по продажам за 7 дней"},
             {"command": "stocks", "description": "Остатки: что закончилось и заканчивается"},
             {"command": "sheet", "description": "Обновить таблицу закончившихся товаров"},
             {"command": "notify_on", "description": "Уведомлять о новых заказах"},

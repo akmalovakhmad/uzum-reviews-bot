@@ -94,7 +94,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const money = v => Math.round(+v || 0).toLocaleString('ru-RU').replace(/,/g, ' ');
 const haptic = (t = 'light') => { try { tg?.HapticFeedback?.impactOccurred(t); } catch (e) {} };
 
-const S = { tab: 'main', period: 'today', ordersStatus: 'CREATED', stockFilter: 'out', reviewFilter: 'todo', q: '', data: null, err: null, editing: null, pending: {} };
+const S = { topBy: 'revenue', tab: 'main', period: 'today', ordersStatus: 'CREATED', stockFilter: 'out', reviewFilter: 'todo', q: '', data: null, err: null, editing: null, pending: {} };
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Init-Data': tg?.initData || '', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -143,12 +143,34 @@ function vMain(d) {
     ${[['Прибыль', money(p.profit), 'сум'], ['Продано', p.qty || 0, 'шт.'], ['Заказы', p.orders || 0, ''], ['Отмены', p.canceled || 0, '']].map(([l, v, u], i) =>
       `<div class="card kpi"><span class="l">${l}</span><p class="num v" style="${i === 3 && p.canceled ? 'color:var(--red)' : ''}">${v}${u ? `<span class="unit">${u}</span>` : ''}</p></div>`).join('')}
   </section>
+  ${topBlock(p, lbl)}
   <section style="display:flex;flex-direction:column;gap:8px" aria-label="Требует внимания">
     <div class="sec-h"><h2>Требует внимания</h2><span>обновлено ${esc(d.updated_at)}</span></div>
     ${attn.map(([t, i, c, bg, h, s, n]) => `<button class="row" onclick="go('${t}')"><span class="ic" style="background:${bg};color:${c}">${ic(i, 22)}</span><span class="tx"><b>${h}</b><small>${s}</small></span><span class="num" style="font-size:18px;font-weight:600;color:${c}">${n}</span><span style="color:var(--dim)">${ic('arrow', 18)}</span></button>`).join('')}
   </section>`;
 }
 
+function topBlock(p, lbl) {
+  const rows = [...(p.top || [])].sort((a, b) => S.topBy === 'qty' ? b.qty - a.qty || b.revenue - a.revenue : b.revenue - a.revenue);
+  const max = Math.max(1, ...rows.map(r => S.topBy === 'qty' ? r.qty : r.revenue));
+  const medal = ['🥇', '🥈', '🥉'];
+  return `<section aria-label="Топ товаров" style="display:flex;flex-direction:column;gap:8px">
+    <div class="sec-h"><h2>Топ товаров</h2><span>за ${lbl}</span></div>
+    ${seg([['revenue', 'По выручке'], ['qty', 'По штукам']], S.topBy, 'setTop')}
+    ${rows.length ? `<div class="card" style="padding:6px 12px">${rows.slice(0, 10).map((r, i) => {
+      const v = S.topBy === 'qty' ? r.qty : r.revenue;
+      return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;${i ? 'border-top:1px solid var(--line)' : ''}">
+        <span class="num" style="width:22px;text-align:center;font-size:${i < 3 ? 18 : 13}px;color:var(--muted)">${i < 3 ? medal[i] : i + 1}</span>
+        ${r.image ? `<img class="thumb" src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))">` : '<span class="thumb"></span>'}
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
+          <b style="font-size:13px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(r.title)}</b>
+          <div class="bar"><i style="width:${Math.max(4, v / max * 100)}%;background:${i === 0 ? 'var(--lime)' : 'var(--violet)'}"></i></div>
+          <span style="font-size:11px;color:var(--muted)"><span class="num">${r.qty}</span> шт. · <span class="num">${money(r.revenue)}</span> сум · ${r.share}%</span>
+        </div></div>`;
+    }).join('')}</div>` : `<div class="card empty">За ${lbl} продаж не было.</div>`}
+  </section>`;
+}
+function setTop(v) { S.topBy = v; try { tg?.HapticFeedback?.selectionChanged(); } catch (e) {} render(); }
 const STAGE = { CREATED: 1, PACKING: 2, PENDING_DELIVERY: 3, DELIVERING: 4 };
 function vOrders(d) {
   const list = d.orders.filter(o => S.ordersStatus === 'DELIVERING' ? ['PENDING_DELIVERY', 'DELIVERING'].includes(o.status) : o.status === S.ordersStatus);
