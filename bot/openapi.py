@@ -4,6 +4,7 @@
 Документация: https://api-seller.uzum.uz/api/seller-openapi/swagger/swagger-ui/webjars/swagger-ui/index.html
 """
 import html
+import re
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -144,7 +145,10 @@ def photo_url(v, size="t_product_240_high"):
             if v.get(k):
                 return photo_url(v[k], size)
         return None
-    v = str(v).strip()
+    v = str(v).strip().rstrip("/")
+    m = re.match(r"^(?:https?:)?//images\.uzum\.uz/([A-Za-z0-9_-]{8,64})$", v)
+    if m:   # адрес папки фото без файла: images.uzum.uz/<код>
+        return f"https://images.uzum.uz/{m.group(1)}/{size}.jpg"
     if v.startswith("//"):
         return "https:" + v
     if v.startswith("http://"):
