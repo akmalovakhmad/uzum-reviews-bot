@@ -186,9 +186,14 @@ def first(d, *keys):
 
 
 def normalize(r):
-    status = str(first(r, "status", "replyStatus") or "").upper()
-    has_reply = bool(first(r, "reply", "replies", "sellerReply", "answer")) \
-        or status in {"REPLIED", "ANSWERED", "HAS_REPLY"}
+    # replyStatus: null — ответа нет; любой статус (на модерации, опубликован…) — ответ уже есть.
+    # Отклонённый модерацией ответ считаем отсутствующим, чтобы можно было ответить заново.
+    reply_status = str(r.get("replyStatus") or "").upper()
+    status = str(first(r, "status") or "").upper()
+    has_reply = bool(first(r, "reply", "replies", "sellerReply", "answer", "replyText", "replyContent")) \
+        or status in {"REPLIED", "ANSWERED", "HAS_REPLY"} \
+        or (reply_status not in ("", "NONE", "NO_REPLY", "NOT_REPLIED") and "REJECT" not in reply_status
+            and "DECLIN" not in reply_status)
     return {
         "id": first(r, "reviewId", "id"),
         "rating": first(r, "rating", "productRating", "grade", "stars"),
