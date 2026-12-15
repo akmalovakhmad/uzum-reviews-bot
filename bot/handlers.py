@@ -35,7 +35,8 @@ def handle(update, commands=None):
     if commands and cmd in commands:
         commands[cmd]()
     elif cmd == "/start":
-        tg.notify("Бот отзывов Uzum работает.\n/check — проверить отзывы сейчас\n/status — состояние")
+        tg.notify("Бот отзывов Uzum работает.\n/check — проверить отзывы сейчас\n/status — состояние\n"
+                  "/auto_on, /auto_off — автопроверка каждые 30 мин")
 
 
 def _callback(cq):

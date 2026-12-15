@@ -5,3 +5,4 @@ __pycache__/
 state.json
 .venv/
 .token.json
+.settings.json
