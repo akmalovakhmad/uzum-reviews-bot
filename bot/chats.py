@@ -54,14 +54,39 @@ def _get(token, path, **params):
     return r.json()
 
 
+def _str(v):
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for k in ("text", "value", "data", "message", "body", "caption"):
+            if v.get(k):
+                return _str(v[k])
+    return ""
+
+
 def _text(msg):
+    content = msg.get("content")
+    if isinstance(content, str):
+        return content.strip()
     parts = []
-    for c in msg.get("content") or []:
-        if isinstance(c, dict):
-            if c.get("type") == "TEXT":
-                parts.append(str(c.get("data") or ""))
-            elif c.get("type"):
-                parts.append(f"[{c['type'].lower()}]")
+    for c in content or []:
+        if isinstance(c, str):
+            parts.append(c)
+        elif isinstance(c, dict):
+            t = str(c.get("type") or "TEXT").upper()
+            txt = _str(c.get("data")) or _str(c)
+            if txt and t in ("TEXT", "MARKDOWN", "HTML", "PLAIN"):
+                parts.append(txt)
+            elif t in ("IMAGE", "PHOTO", "PICTURE"):
+                parts.append("[фото]")
+            elif t in ("FILE", "DOCUMENT", "VIDEO", "AUDIO", "VOICE"):
+                parts.append(f"[{t.lower()}]")
+            elif txt:
+                parts.append(txt)
+            elif t in ("PRODUCT", "SKU", "ORDER"):
+                parts.append(f"[{t.lower()}]")
+    if not parts:
+        parts.append(_str(msg.get("text")) or _str(msg.get("message")))
     return "\n".join(p for p in parts if p).strip()
 
 
@@ -92,9 +117,7 @@ def unanswered():
             if sender_id is not None and sender_id == chat.get("actorId"):
                 continue   # последнее сообщение наше
             customer = _member(chat, sender_id) if sender_id is not None else {}
-            text = _text(last)
-            if not text:
-                continue
+            text = _text(last) or "[сообщение без текста]"
             out.append({"chat_id": chat.get("id"), "msg_id": last.get("msgId"), "name": chat.get("name") or "",
                         "customer": customer.get("name") or "Покупатель", "text": text,
                         "time": datetime.fromtimestamp(last.get("createdAt") or time.time()).strftime("%d.%m %H:%M"),
@@ -204,3 +227,23 @@ def send(chat_id, text):
         ws.send("DISCONNECT\n\n\x00")
     finally:
         ws.close()
+
+
+def raw_report():
+    """Формат первых чатов без ответа: поля и типы, длина текста — без самой переписки."""
+    token, shops = _session()
+    j = _get(token, "/getUserSellersChats", page=0, size=5, shopId=shops[0], onlyUnanswered="true")
+    out = []
+    for chat in (j.get("data") or [])[:3]:
+        msgs = chat.get("messages") or []
+        m = msgs[-1] if msgs else {}
+        out.append({
+            "type": chat.get("type"), "roles": [x.get("role") for x in chat.get("members") or []],
+            "actorId": chat.get("actorId"), "sender": m.get("sender"),
+            "members_ids": [x.get("accountId") for x in chat.get("members") or []],
+            "content_shape": [{k: (type(v).__name__ if k not in ("type",) else v) for k, v in c.items()}
+                              if isinstance(c, dict) else type(c).__name__ for c in (m.get("content") or [])]
+            if isinstance(m.get("content"), list) else type(m.get("content")).__name__,
+            "parsed_len": len(_text(m)), "system": _is_system(chat),
+        })
+    return out

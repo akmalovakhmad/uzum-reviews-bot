@@ -161,6 +161,16 @@ def chats_auto():
         print("chats:", ex, flush=True)
 
 
+def cmd_rawchat():
+    import json as _j
+    try:
+        from bot import chats
+        tg.notify("🔎 Формат чатов (без текста переписки):\n" + _j.dumps(chats.raw_report(), ensure_ascii=False, indent=1)[:3800])
+        tg.notify("Сейчас без ответа (как видит бот): " + str(len(chats.unanswered())))
+    except Exception as ex:
+        tg.notify(f"⚠️ Чаты: {ex}")
+
+
 def cmd_app():
     from bot import miniapp
     if not os.getenv("MINIAPP_URL"):
@@ -273,7 +283,7 @@ def main():
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
                 "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/rawphoto": cmd_rawphoto,
-                "/chats": cmd_chats}
+                "/chats": cmd_chats, "/rawchat": cmd_rawchat}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
