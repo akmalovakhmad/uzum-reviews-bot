@@ -43,7 +43,11 @@ def _callback(cq):
     if not _chat_ok(msg.get("chat", {})):
         return
     action, _, rid = (cq.get("data") or "").partition(":")
-    _, reply, review = tg.parse_draft(msg.get("text", ""))
+    text = msg.get("text", "")
+    if any(mark in text for mark in ("✅ Отправлено", "🙈 Пропущено", "✅ Отправлен ваш вариант")):
+        tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Уже обработано")
+        return
+    _, reply, review = tg.parse_draft(text)
     try:
         if action == "send":
             from bot.uzum import Uzum
@@ -73,4 +77,4 @@ def _rebuild(review, reply, rid):
 def _done(msg, review, reply, status):
     tg.api("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
            text=f"{html.escape(review)}\n\n{tg.REPLY_MARK}\n{html.escape(reply)}\n\n<b>{status}</b>",
-           parse_mode="HTML")
+           parse_mode="HTML", reply_markup={"inline_keyboard": []})

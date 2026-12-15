@@ -13,6 +13,8 @@ def api(method, **payload):
     timeout = int(payload.get("timeout", 0)) + 30
     r = httpx.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=timeout)
     data = r.json()
+    if not data.get("ok") and "message is not modified" in str(data.get("description", "")):
+        return None   # сообщение уже в нужном виде (повторное нажатие) — это не ошибка
     if not data.get("ok"):
         raise RuntimeError(f"Telegram {method}: {data}")
     return data["result"]
