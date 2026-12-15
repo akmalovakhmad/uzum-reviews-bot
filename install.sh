@@ -4,6 +4,8 @@
 set -e
 DIR=/opt/uzum-bot
 REPO=https://github.com/akmalovakhmad/uzum-reviews-bot
+# Для приватного репозитория: GH_TOKEN=... (токен только на чтение этого репозитория)
+[ -n "$GH_TOKEN" ] && REPO="https://x-access-token:${GH_TOKEN}@github.com/akmalovakhmad/uzum-reviews-bot"
 [ "$(id -u)" = 0 ] || { echo "Нужны права root: запустите через sudo"; exit 1; }
 
 echo "== 1/5 Устанавливаю Python и git…"
@@ -11,7 +13,13 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq git python3 python3-venv >/dev/null
 
 echo "== 2/5 Загружаю бота…"
-if [ -d "$DIR/.git" ]; then git -C "$DIR" pull -q; else git clone -q "$REPO" "$DIR"; fi
+if [ -d "$DIR/.git" ]; then
+  [ -n "$GH_TOKEN" ] && git -C "$DIR" remote set-url origin "$REPO"
+  git -C "$DIR" pull -q
+else
+  git clone -q "$REPO" "$DIR"
+fi
+chmod 700 "$DIR/.git"
 python3 -m venv "$DIR/.venv"
 "$DIR/.venv/bin/pip" install -q --upgrade pip >/dev/null
 "$DIR/.venv/bin/pip" install -q -r "$DIR/requirements.txt"
