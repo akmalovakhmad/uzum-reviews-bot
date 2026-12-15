@@ -41,8 +41,17 @@ def manual_check():
     show_status()
 
 
+def chat_probe():
+    tg.notify("Ищу адреса чатов (только чтение, ~30 сек)…")
+    try:
+        from bot.chatprobe import run_probe
+        run_probe()
+    except Exception as e:
+        tg.notify(f"⚠️ Поиск чатов: {e}")
+
+
 def main():
-    commands = {"/check": manual_check, "/status": show_status}
+    commands = {"/check": manual_check, "/status": show_status, "/chatprobe": chat_probe}
     try:
         tg.api("deleteWebhook")          # используем опрос, а не webhook
     except Exception as e:
