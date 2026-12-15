@@ -126,6 +126,24 @@ def cmd_rawsales(api):
         tg.notify("🔎 Позиция продажи (как её отдаёт Uzum):\n" + _j.dumps(clean, ensure_ascii=False, indent=1)[:3500])
 
 
+@_openapi
+def cmd_rawphoto(api):
+    import json as _j
+    prods = api.products()[:1]
+    if not prods:
+        tg.notify("Товаров не найдено.")
+        return
+    p = prods[0]
+    keys = ("image", "previewImg", "productImage", "photo")
+    out = {k: p.get(k) for k in keys if k in p}
+    sku = (p.get("skuList") or [{}])[0]
+    out["skuList[0]"] = {k: sku.get(k) for k in ("previewImage", "image", "photo", "photoKey") if k in sku}
+    from bot.openapi import photo_url
+    from bot.miniapp import _image
+    out["итоговая ссылка"] = _image(sku, p)
+    tg.notify("🖼 Фото в карточке товара (как отдаёт Uzum):\n" + _j.dumps(out, ensure_ascii=False, indent=1)[:3500])
+
+
 def cmd_app():
     from bot import miniapp
     if not os.getenv("MINIAPP_URL"):
@@ -237,7 +255,7 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales}
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/rawphoto": cmd_rawphoto}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},

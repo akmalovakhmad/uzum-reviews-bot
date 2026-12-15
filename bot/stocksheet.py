@@ -35,6 +35,16 @@ COLUMNS = ["Фото (ссылка)", "Товар", "Вариант (SKU)", "П�
            "Характеристики", "Ссылка на Uzum", "Закончился с", "Обновлено"]
 
 
+def _photo(sku, p):
+    from bot.openapi import photo_url
+    for x in (sku, p):
+        for k in ("previewImage", "previewImg", "image", "photo", "photoKey"):
+            u = photo_url(x.get(k), "t_product_540_high")
+            if u:
+                return u
+    return ""
+
+
 def _val(x):
     if isinstance(x, dict):
         return x.get("value") or x.get("rank") or x.get("title") or ""
@@ -68,7 +78,7 @@ def build_csv():
             since.setdefault(sid, now)
             pid = p.get("productId") or ""
             rows.append([
-                sku.get("previewImage") or p.get("image") or p.get("previewImg") or "",
+                _photo(sku, p),
                 sku.get("productTitle") or p.get("title") or "",
                 sku.get("skuTitle") or "", sku.get("skuFullTitle") or "", p.get("category") or "",
                 sku.get("sellerItemCode") or "", sku.get("article") or "", sid, pid, p.get("_shopId") or "",

@@ -121,6 +121,45 @@ class OpenApi:
         return out
 
 
+# ---------------------------------------------------------------------- фото товара
+
+def photo_url(v, size="t_product_240_high"):
+    """Ссылка на фото из того, что отдаёт Uzum: полный URL, путь без домена, код фото (photoKey)
+    или объект вида {"photo": {"240": {"high": url}}} / {"photoKey": "..."}."""
+    if not v:
+        return None
+    if isinstance(v, list):
+        return next((u for u in (photo_url(x, size) for x in v) if u), None)
+    if isinstance(v, dict):
+        for k in ("photoKey", "key"):
+            if v.get(k):
+                return photo_url(v[k], size)
+        ph = v.get("photo") if isinstance(v.get("photo"), dict) else v
+        for res in ("240", "480", "540", "720", "800", "120", "80"):
+            if isinstance(ph.get(res), dict):
+                u = ph[res].get("high") or ph[res].get("low")
+                if u:
+                    return photo_url(u, size)
+        for k in ("url", "high", "link", "image", "previewImage"):
+            if v.get(k):
+                return photo_url(v[k], size)
+        return None
+    v = str(v).strip()
+    if v.startswith("//"):
+        return "https:" + v
+    if v.startswith("http://"):
+        return "https://" + v[7:]
+    if v.startswith("https://"):
+        return v
+    if v.startswith("/"):
+        return "https://images.uzum.uz" + v
+    if "/" not in v and "." not in v and 8 <= len(v) <= 64:   # код фото, напр. d9bpglq1146g73ht3otg
+        return f"https://images.uzum.uz/{v}/{size}.jpg"
+    if v.startswith("images.uzum.uz"):
+        return "https://" + v
+    return None
+
+
 # ---------------------------------------------------------------------- разбор позиции продажи
 
 PRICE_FIELDS = ("sellerPrice", "sellPrice", "price", "priceWithDiscount", "fullPrice", "skuPrice")

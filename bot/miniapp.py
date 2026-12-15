@@ -113,10 +113,16 @@ def _first(d, *keys):
     return None
 
 
-def _image(x):
-    img = _first(x, "previewImage", "image", "productImage.photo.240.high", "productImage.photo.480.high",
-                 "photo.photo.240.high", "productImage", "photo")
-    return img if isinstance(img, str) and img.startswith("http") else None
+def _image(*objs):
+    from bot.openapi import photo_url
+    for x in objs:
+        if not isinstance(x, dict):
+            continue
+        for k in ("previewImage", "previewImg", "image", "productImage", "photo", "photos", "photoKey"):
+            u = photo_url(x.get(k))
+            if u:
+                return u
+    return None
 
 
 def _orders(api):
@@ -164,7 +170,7 @@ def _stocks(api):
             row = {"sku": sid, "title": sku.get("productTitle") or p.get("title") or "",
                    "variant": sku.get("skuTitle") or "", "code": sku.get("sellerItemCode") or sku.get("article") or "",
                    "barcode": str(sku.get("barcode") or ""), "fbo": fbo, "fbs": fbs,
-                   "image": sku.get("previewImage") or p.get("previewImg") or p.get("image")}
+                   "image": _image(sku, p)}
             if fbo + fbs == 0:
                 row["since"] = since.setdefault(sid, now)
                 out.append(row)
