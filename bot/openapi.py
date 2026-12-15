@@ -3,6 +3,7 @@
 Только чтение: заказы, продажи, остатки. Ничего в магазине не меняет.
 Документация: https://api-seller.uzum.uz/api/seller-openapi/swagger/swagger-ui/webjars/swagger-ui/index.html
 """
+import html
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -106,19 +107,20 @@ class OpenApi:
 # ---------------------------------------------------------------------- тексты для Telegram
 
 def fmt_order(o):
+    e = html.escape
     items = o.get("orderItems") or []
-    names = "; ".join(f"{i.get('productTitle') or i.get('skuTitle') or 'товар'} × {i.get('amount', 1)}"
-                      for i in items[:5])
-    until = o.get("acceptUntil")
+    lines = "\n".join(f"• {e(str(i.get('productTitle') or i.get('skuTitle') or 'товар')[:60])} × {i.get('amount', 1)}"
+                      for i in items[:6])
     until_txt = ""
-    if until:
+    if o.get("acceptUntil"):
         try:
-            until_txt = "\n⏰ Принять до: " + datetime.fromisoformat(until.replace("Z", "+00:00")) \
-                .astimezone(TZ).strftime("%d.%m %H:%M")
+            dt = datetime.fromisoformat(o["acceptUntil"].replace("Z", "+00:00")).astimezone(TZ)
+            until_txt = f"\n⏰ Принять до <b>{dt.strftime('%d.%m %H:%M')}</b>"
         except ValueError:
-            until_txt = f"\n⏰ Принять до: {until}"
-    return (f"🛒 Заказ #{o.get('id')} · {o.get('scheme', '')} · {STATUS_RU.get(o.get('status'), o.get('status'))}\n"
-            f"{names}\n💰 {money(o.get('price'))}{until_txt}")
+            until_txt = f"\n⏰ Принять до {e(o['acceptUntil'])}"
+    status = STATUS_RU.get(o.get("status"), o.get("status"))
+    return (f"🛒 <b>Заказ #{o.get('id')}</b> · {e(str(o.get('scheme', '')))} · {e(str(status))}\n"
+            f"<blockquote>{lines}</blockquote>\n💰 <b>{money(o.get('price'))}</b>{until_txt}")
 
 
 def today_range(days_back=0):
@@ -129,6 +131,7 @@ def today_range(days_back=0):
 
 
 def sales_report(api, days_back=0):
+    e = html.escape
     start, end = today_range(days_back)
     items = api.sales(start, end)
     active = [i for i in items if i.get("status") != "CANCELED"]
@@ -140,25 +143,36 @@ def sales_report(api, days_back=0):
     for i in active:
         t = i.get("productTitle") or i.get("skuTitle") or "товар"
         top[t] = top.get(t, 0) + int(i.get("amount") or 0)
-    top_txt = "\n".join(f"• {t[:50]} — {n} шт." for t, n in sorted(top.items(), key=lambda x: -x[1])[:5])
-    day = "Сегодня" if days_back == 0 else start.strftime("%d.%m")
-    return (f"📊 {day}: продано {qty} шт. на {money(revenue)}\n"
-            f"Ваша прибыль после комиссии: {money(profit)}\nОтмен: {canceled}"
-            + (f"\n\nТоп товаров:\n{top_txt}" if top_txt else ""))
+    medals = ["🥇", "🥈", "🥉", "4.", "5."]
+    top_txt = "\n".join(f"{medals[n]} {e(t[:48])} — <b>{q} шт.</b>"
+                         for n, (t, q) in enumerate(sorted(top.items(), key=lambda x: -x[1])[:5]))
+    day = "сегодня" if days_back == 0 else start.strftime("%d.%m")
+    text = (f"📊 <b>Продажи за {day}</b>\n\n"
+            f"<code>Продано  </code> <b>{qty} шт.</b>\n"
+            f"<code>Выручка  </code> <b>{money(revenue)}</b>\n"
+            f"<code>Прибыль  </code> <b>{money(profit)}</b>\n"
+            f"<code>Отмены   </code> {canceled}")
+    if top_txt:
+        text += f"\n\n<b>Топ товаров</b>\n<blockquote expandable>{top_txt}</blockquote>"
+    return text, revenue
 
 
 def stocks_report(api, low=3):
+    e = html.escape
     items = api.stocks()
     fbs = [i for i in items if i.get("fbsLinked") or i.get("dbsLinked") or i.get("fbsAllowed")]
     items = fbs or items
     empty = [i for i in items if int(i.get("amount") or 0) == 0]
     few = [i for i in items if 0 < int(i.get("amount") or 0) <= low]
-    line = lambda i: f"• {(i.get('productTitle') or i.get('skuTitle') or '')[:45]} ({i.get('sellerSkuCode') or i.get('skuId')}) — {i.get('amount')} шт."
-    parts = [f"📦 Остатки FBS: {len(items)} SKU"]
+    line = lambda i: (f"• {e((i.get('productTitle') or i.get('skuTitle') or '')[:42])} "
+                      f"<code>{e(str(i.get('sellerSkuCode') or i.get('skuId')))}</code> — <b>{i.get('amount')}</b>")
+    parts = [f"📦 <b>Остатки FBS</b> · {len(items)} SKU"]
     if empty:
-        parts.append(f"\n❌ Закончились ({len(empty)}):\n" + "\n".join(map(line, empty[:15])))
+        parts.append(f"\n❌ <b>Закончились: {len(empty)}</b>\n<blockquote expandable>"
+                     + "\n".join(map(line, empty[:25])) + "</blockquote>")
     if few:
-        parts.append(f"\n⚠️ Мало, ≤{low} шт. ({len(few)}):\n" + "\n".join(map(line, few[:15])))
+        parts.append(f"⚠️ <b>Осталось ≤{low} шт.: {len(few)}</b>\n<blockquote expandable>"
+                     + "\n".join(map(line, few[:25])) + "</blockquote>")
     if not empty and not few:
-        parts.append("Всё в наличии, критичных остатков нет.")
+        parts.append("\n✅ Всё в наличии, критичных остатков нет.")
     return "\n".join(parts)

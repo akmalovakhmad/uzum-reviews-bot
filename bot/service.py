@@ -58,29 +58,33 @@ def cmd_orders(api):
     from bot.openapi import fmt_order
     orders = api.orders("CREATED")
     if not orders:
-        tg.notify("🛒 Новых заказов, ожидающих сборки, нет.")
+        tg.send("🛒 Новых заказов, ожидающих сборки, <b>нет</b>.")
         return
-    tg.notify(f"🛒 Новых заказов: {len(orders)}")
+    tg.send(f"🛒 <b>Ждут сборки: {len(orders)}</b>")
     for o in orders[:10]:
-        tg.notify(fmt_order(o))
+        tg.send(fmt_order(o))
+
+
+def _sales(api, days_back):
+    from bot.openapi import sales_report
+    text, revenue = sales_report(api, days_back)
+    tg.send(text, effect=tg.EFFECT_FIRE if revenue > 0 else None)
 
 
 @_openapi
 def cmd_sales(api):
-    from bot.openapi import sales_report
-    tg.notify(sales_report(api, 0))
+    _sales(api, 0)
 
 
 @_openapi
 def cmd_yesterday(api):
-    from bot.openapi import sales_report
-    tg.notify(sales_report(api, 1))
+    _sales(api, 1)
 
 
 @_openapi
 def cmd_stocks(api):
     from bot.openapi import stocks_report
-    tg.notify(stocks_report(api))
+    tg.send(stocks_report(api))
 
 
 def notify_on():
@@ -107,7 +111,7 @@ def check_new_orders(silent_first=False):
     new = [o for o in orders if str(o.get("id")) not in seen]
     if new and not (silent_first and not seen):
         for o in new[:10]:
-            tg.notify("🆕 " + fmt_order(o))
+            tg.send("🆕 <b>Новый заказ!</b>\n" + fmt_order(o), effect=tg.EFFECT_PARTY)
     elif new and silent_first and not seen:
         tg.notify(f"Сейчас ожидают сборки: {len(orders)}. О новых заказах сообщу.")
     set_setting(seen_orders=(list(seen | {str(o.get('id')) for o in orders}))[-500:])
@@ -179,6 +183,7 @@ def main():
             {"command": "auto_on", "description": "Включить автопроверку (каждые 30 мин)"},
             {"command": "auto_off", "description": "Выключить автопроверку"},
             {"command": "chatprobe", "description": "Поиск адресов чатов (только чтение)"},
+            {"command": "icons", "description": "Свои Premium-эмодзи на кнопках"},
         ])
     except Exception as e:
         print("setMyCommands:", e, flush=True)
@@ -187,10 +192,12 @@ def main():
     except Exception as e:
         print("deleteWebhook:", e, flush=True)
     mode = "автопроверка ВКЛ" if auto_enabled() else "автопроверка ВЫКЛ, в Uzum захожу только по /check"
-    tg.notify(f"🟢 Бот Uzum запущен ({mode}).\n"
-              "Магазин: /orders заказы, /sales продажи сегодня, /yesterday вчера, /stocks остатки, "
-              "/notify_on уведомления о заказах\n"
-              "Отзывы: /check проверить, /status состояние, /auto_on, /auto_off")
+    tg.send(f"🟢 <b>Бот Uzum запущен</b>\n<i>{mode}</i>\n\n"
+            "<b>Магазин</b>\n<blockquote>/orders — заказы на сборку\n/sales — продажи сегодня\n"
+            "/yesterday — продажи вчера\n/stocks — остатки\n/notify_on — уведомления о заказах</blockquote>\n"
+            "<b>Отзывы</b>\n<blockquote>/check — проверить сейчас\n/status — состояние\n"
+            "/auto_on, /auto_off — автопроверка</blockquote>\n"
+            "🎨 /icons — свои Premium-эмодзи на кнопках")
     offset = None
     next_check = time.time() + CHECK_MINUTES * 60   # при запуске сам не заходит
     next_orders = time.time() + 30

@@ -1,8 +1,12 @@
 """Обработка нажатий кнопок и сообщений в Telegram."""
-import html
+import json
 import os
 
 from bot import tg
+
+DONE_MARKS = ("✅ Отправлено", "🙈 Пропущено", "✅ Отправлен ваш вариант")
+ICON_KEYS = ["send", "again", "skip", "copy"]
+_waiting_icons = {"on": False}
 
 
 def _chat_ok(chat):
@@ -19,6 +23,10 @@ def handle(update, commands=None):
     if not _chat_ok(m.get("chat", {})):
         return
     text = (m.get("text") or "").strip()
+
+    if _waiting_icons["on"] and not text.startswith("/"):
+        return _save_icons(m)
+
     parent = m.get("reply_to_message")
     if parent and text:
         rid, _, review = tg.parse_draft(parent.get("text", ""))
@@ -28,15 +36,45 @@ def handle(update, commands=None):
             from bot.uzum import Uzum
             Uzum().reply(rid, text)
             _done(parent, review, text, "✅ Отправлен ваш вариант")
-        except Exception as e:
-            tg.notify(f"⚠️ Не получилось отправить #{rid}: {e}")
+            tg.react(m["chat"]["id"], m["message_id"], "👍")
+        except Exception as ex:
+            tg.notify(f"⚠️ Не получилось отправить #{rid}: {ex}")
         return
+
     cmd = text.split()[0].split("@")[0] if text.startswith("/") else ""
-    if commands and cmd in commands:
+    if cmd == "/icons":
+        _waiting_icons["on"] = True
+        tg.send("🎨 <b>Свои эмодзи на кнопках</b> (нужен Telegram Premium)\n\n"
+                "Пришлите одним сообщением 4 кастомных эмодзи по порядку:\n"
+                "<blockquote>1 — «Отправить»\n2 — «Другой вариант»\n3 — «Пропустить»\n4 — «Копировать»</blockquote>"
+                "Сбросить: /icons_reset")
+    elif cmd == "/icons_reset":
+        _set_icons({})
+        tg.send("Эмодзи на кнопках сброшены — используются стандартные.")
+    elif commands and cmd in commands:
         commands[cmd]()
     elif cmd == "/start":
-        tg.notify("Бот отзывов Uzum работает.\n/check — проверить отзывы сейчас\n/status — состояние\n"
-                  "/auto_on, /auto_off — автопроверка каждые 30 мин")
+        tg.send("👋 <b>Бот магазина на Uzum</b>\nВсе команды — в меню слева от поля ввода.")
+
+
+def _save_icons(m):
+    ids = [en["custom_emoji_id"] for en in (m.get("entities") or []) if en.get("type") == "custom_emoji"]
+    _waiting_icons["on"] = False
+    if not ids:
+        tg.send("Не вижу кастомных эмодзи. Нужны именно эмодзи из Premium-наборов, а не обычные. "
+                "Попробуйте снова: /icons")
+        return
+    _set_icons(dict(zip(ICON_KEYS, ids)))
+    tg.send(f"✅ Сохранил {min(len(ids), 4)} эмодзи. Они появятся на кнопках у новых отзывов.")
+
+
+def _set_icons(icons):
+    try:
+        s = json.loads(tg.SETTINGS.read_text())
+    except Exception:
+        s = {}
+    s["icons"] = icons
+    tg.SETTINGS.write_text(json.dumps(s))
 
 
 def _callback(cq):
@@ -45,7 +83,7 @@ def _callback(cq):
         return
     action, _, rid = (cq.get("data") or "").partition(":")
     text = msg.get("text", "")
-    if any(mark in text for mark in ("✅ Отправлено", "🙈 Пропущено", "✅ Отправлен ваш вариант")):
+    if any(mark in text for mark in DONE_MARKS):
         tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Уже обработано")
         return
     _, reply, review = tg.parse_draft(text)
@@ -54,28 +92,27 @@ def _callback(cq):
             from bot.uzum import Uzum
             Uzum().reply(rid, reply)
             _done(msg, review, reply, "✅ Отправлено")
-            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Отправлено")
+            tg.react(msg["chat"]["id"], msg["message_id"], "👍")
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="✅ Ответ опубликован")
         elif action == "again":
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="✍️ Пишу другой вариант…")
             from bot.ai import write_reply
             new = write_reply(review, hint=reply)
             tg.api("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
-                   text=_rebuild(review, new, rid), parse_mode="HTML", reply_markup=tg.buttons(rid))
-            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Новый вариант")
+                   text=tg.rebuild(review, new, rid), parse_mode="HTML",
+                   reply_markup=tg.buttons(rid, new))
         elif action == "skip":
             _done(msg, review, reply, "🙈 Пропущено")
             tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Пропущено")
-    except Exception as e:
-        tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Ошибка")
-        tg.notify(f"⚠️ Не получилось ({action} #{rid}): {e}")
-
-
-def _rebuild(review, reply, rid):
-    return "\n".join([html.escape(review), "", tg.REPLY_MARK, html.escape(reply), "",
-                      f"<code>ID: {rid}</code>",
-                      "<i>Свой вариант: ответьте (reply) на это сообщение текстом.</i>"])
+    except Exception as ex:
+        try:
+            tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Ошибка")
+        except Exception:
+            pass
+        tg.notify(f"⚠️ Не получилось ({action} #{rid}): {ex}")
 
 
 def _done(msg, review, reply, status):
     tg.api("editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"],
-           text=f"{html.escape(review)}\n\n{tg.REPLY_MARK}\n{html.escape(reply)}\n\n<b>{status}</b>",
-           parse_mode="HTML", reply_markup={"inline_keyboard": []})
+           text=tg.done_text(review, reply, status), parse_mode="HTML",
+           reply_markup={"inline_keyboard": []})
