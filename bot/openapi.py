@@ -90,6 +90,23 @@ class OpenApi:
         lo, hi = day_from.timestamp() * 1000, day_to.timestamp() * 1000
         return [i for i in out if not i.get("date") or lo <= i["date"] <= hi]
 
+    # ------------------------------------------------------------------ карточки товаров
+
+    def products(self):
+        """Все карточки товаров всех магазинов (со списком SKU и полной информацией)."""
+        out = []
+        for shop in self.shop_ids():
+            for page in range(100):
+                data = self.get(f"/v1/product/shop/{shop}", page=page, size=100, filter="ALL")
+                payload = data.get("payload", data) if isinstance(data, dict) else {}
+                items = payload.get("productList") or []
+                for p in items:
+                    p["_shopId"] = shop
+                out += items
+                if len(items) < 100:
+                    break
+        return out
+
     # ------------------------------------------------------------------ остатки FBS
 
     def stocks(self):

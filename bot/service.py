@@ -87,6 +87,31 @@ def cmd_stocks(api):
     tg.send(stocks_report(api))
 
 
+def cmd_sheet():
+    if not os.getenv("SHEETS_WEBHOOK_URL"):
+        tg.send("📗 <b>Google Таблица ещё не подключена</b>\n"
+                "Нужна строка <code>SHEETS_WEBHOOK_URL</code> в .env — инструкцию пришлёт Claude.")
+        return
+    tg.send("📗 Обновляю таблицу закончившихся товаров…")
+    try:
+        from bot import stocksheet
+        n = stocksheet.push()
+        tg.send(f"📗 <b>Таблица обновлена</b>: закончилось <b>{n}</b> SKU."
+                + (f"\n<a href=\"{os.getenv('SHEET_URL')}\">Открыть таблицу</a>" if os.getenv("SHEET_URL") else ""))
+    except Exception as ex:
+        tg.notify(f"⚠️ Google Таблица: {ex}")
+
+
+def sheet_auto():
+    if not os.getenv("SHEETS_WEBHOOK_URL"):
+        return
+    try:
+        from bot import stocksheet
+        stocksheet.push()
+    except Exception as ex:
+        print("sheet push:", ex, flush=True)
+
+
 def notify_on():
     set_setting(notify=True)
     tg.notify(f"🔔 Уведомления о новых заказах включены (проверка каждые {ORDERS_MINUTES} мин, "
@@ -169,13 +194,15 @@ def main():
     commands = {"/check": manual_check, "/status": show_status, "/chatprobe": chat_probe,
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
-                "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off}
+                "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
+                "/sheet": cmd_sheet}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
             {"command": "sales", "description": "Продажи за сегодня"},
             {"command": "yesterday", "description": "Продажи за вчера"},
             {"command": "stocks", "description": "Остатки: что закончилось и заканчивается"},
+            {"command": "sheet", "description": "Обновить таблицу закончившихся товаров"},
             {"command": "notify_on", "description": "Уведомлять о новых заказах"},
             {"command": "notify_off", "description": "Не уведомлять о новых заказах"},
             {"command": "check", "description": "Проверить отзывы сейчас"},
@@ -201,7 +228,11 @@ def main():
     offset = None
     next_check = time.time() + CHECK_MINUTES * 60   # при запуске сам не заходит
     next_orders = time.time() + 30
+    next_sheet = time.time() + 120
     while True:
+        if time.time() >= next_sheet:
+            sheet_auto()   # таблица закончившихся товаров — раз в 2 часа
+            next_sheet = time.time() + 2 * 3600
         if time.time() >= next_orders:
             if settings().get("notify"):
                 check_new_orders()
@@ -211,7 +242,7 @@ def main():
                 check()
             next_check = time.time() + CHECK_MINUTES * 60
         try:
-            wait = max(1, min(50, int(min(next_check, next_orders) - time.time())))
+            wait = max(1, min(50, int(min(next_check, next_orders, next_sheet) - time.time())))
             params = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
             if offset:
                 params["offset"] = offset
