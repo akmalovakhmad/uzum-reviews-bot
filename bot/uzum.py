@@ -139,10 +139,17 @@ def normalize(r):
         "cons": first(r, "cons", "disadvantages") or "",
         "product": first(r, "product.productTitle", "product.title", "productTitle",
                          "product.name", "skuTitle") or "",
-        "characteristics": first(r, "characteristics", "sku.characteristics") or "",
+        "characteristics": _chars(first(r, "characteristics", "sku.characteristics")),
         "customer": first(r, "customerName", "customer.name", "authorName", "author") or "",
         "has_reply": has_reply,
     }
+
+
+def _chars(c):
+    if isinstance(c, list):
+        return ", ".join(str(x.get("characteristicValue") or x.get("characteristic") or "")
+                         if isinstance(x, dict) else str(x) for x in c).strip(", ")
+    return c or ""
 
 
 def rating_int(x):
