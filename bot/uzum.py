@@ -141,6 +141,16 @@ class Uzum:
                 break
         return [r for r in out if r["id"] is not None and not r["has_reply"]]
 
+    def recent(self, shop_ids, max_pages=3, size=20):
+        """Последние отзывы — и с ответом, и без."""
+        out = []
+        for page in range(max_pages):
+            items = extract_items(self.list_reviews(shop_ids, page, size))
+            out += [normalize(x) for x in items]
+            if len(items) < size:
+                break
+        return [r for r in out if r["id"] is not None]
+
     def reply(self, review_id, text):
         rid = int(review_id) if str(review_id).isdigit() else review_id
         return self.call("POST", "/seller/product-reviews/reply/create",
@@ -206,7 +216,20 @@ def normalize(r):
         "customer": first(r, "customerName", "customer.name", "authorName", "author") or "",
         "has_reply": has_reply,
         "date": first(r, "dateCreated", "date"),
+        "reply_status": reply_status,
+        "reply_text": _reply_text(r),
+        "photos": first(r, "product.photos", "photos"),
     }
+
+
+def _reply_text(r):
+    v = first(r, "reply.content", "reply.text", "reply.comment", "reply.message", "replyText", "replyContent",
+              "sellerReply.content", "sellerReply.text", "answer.content", "answer.text", "reply")
+    if isinstance(v, list):
+        v = v[0] if v else ""
+    if isinstance(v, dict):
+        v = first(v, "content", "text", "comment", "message") or ""
+    return str(v or "")
 
 
 def _chars(c):

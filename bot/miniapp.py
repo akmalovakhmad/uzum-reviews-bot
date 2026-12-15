@@ -202,7 +202,9 @@ def load_reviews():
     try:
         uz = Uzum()
         ids = [x["id"] for x in uz.shops()]
-        reviews = [r for r in uz.unanswered(ids) if str(r["id"]) not in skipped]
+        allr = uz.recent(ids, max_pages=int(os.getenv("REVIEW_PAGES", "3")))
+        reviews = [r for r in allr if not r["has_reply"] and str(r["id"]) not in skipped]
+        _last["answered"] = [r for r in allr if r["has_reply"]][:30]
         made = 0
         for rv in reviews:
             if str(rv["id"]) not in drafts and made < 8:
@@ -260,7 +262,14 @@ def _reviews_block():
     drafts = _settings().get("drafts", {})
     skipped = set(map(str, _settings().get("skipped", [])))
     items = [_review_item(r, drafts) for r in (_last["reviews"] or []) if str(r["id"]) not in skipped]
-    return {"available": _last["reviews"] is not None, "error": _last["reviews_error"], "items": items}
+    answered = []
+    for r in _last.get("answered") or []:
+        it = _review_item(r, {})
+        it.pop("draft", None)
+        it["reply_text"], it["reply_status"] = r.get("reply_text", ""), r.get("reply_status", "")
+        answered.append(it)
+    return {"available": _last["reviews"] is not None, "error": _last["reviews_error"], "items": items,
+            "answered": answered}
 
 
 def build(with_reviews=False):
@@ -319,6 +328,10 @@ def process_actions(with_reviews_on_refresh=True):
         try:
             if t == "send_review":
                 Uzum().reply(rid, act.get("text") or "")
+                done_rv = next((x for x in (_last["reviews"] or []) if str(x["id"]) == rid), None)
+                if done_rv:
+                    _last["answered"] = [{**done_rv, "has_reply": True, "reply_text": act.get("text") or "",
+                                          "reply_status": "SENT"}] + (_last.get("answered") or [])
                 _last["reviews"] = [x for x in (_last["reviews"] or []) if str(x["id"]) != rid]
                 tg.notify(f"✅ Ответ на отзыв #{rid} отправлен из мини-приложения")
                 changed = True
