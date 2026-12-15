@@ -10,7 +10,8 @@ REPLY_MARK = "✍️ Ответ:"
 
 def api(method, **payload):
     token = os.environ["TELEGRAM_BOT_TOKEN"]
-    r = httpx.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=30)
+    timeout = int(payload.get("timeout", 0)) + 30
+    r = httpx.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=timeout)
     data = r.json()
     if not data.get("ok"):
         raise RuntimeError(f"Telegram {method}: {data}")

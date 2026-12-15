@@ -1,3 +1,0 @@
-{
-  "functions": { "api/telegram.py": { "maxDuration": 60 } }
-}

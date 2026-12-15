@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Запускается GitHub Actions по расписанию.
+"""Проверка отзывов (вызывается сервисом bot/service.py).
 
   python run.py          — обычный прогон: новые отзывы → ответ ИИ → отправка или Telegram
   python run.py probe    — проверка доступа и формата API (ничего не отправляет покупателям)
@@ -50,6 +50,9 @@ def probe():
         print("Первый отзыв (разобранный):", normalize(items[0]))
     else:
         print("Сырой ответ:", json.dumps(data, ensure_ascii=False)[:2500])
+    tg.notify(f"✅ Проверка пройдена: вход в Uzum работает, магазинов {len(shops)}, "
+              f"отзывов на первой странице {len(items)}.")
+    print("✓ Telegram: тестовое сообщение отправлено")
 
 
 def run():
@@ -76,7 +79,9 @@ def run():
             continue
         state["handled"].append(str(rv["id"]))
         save_state(state)
-    print(f"Отправлено автоматически: {sent}, в Telegram: {drafted}")
+    result = f"новых отзывов {len(reviews)}, отправлено автоматически {sent}, в Telegram {drafted}"
+    print(result)
+    return result
 
 
 if __name__ == "__main__":
