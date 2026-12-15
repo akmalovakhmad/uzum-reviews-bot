@@ -17,15 +17,100 @@ status = {"last_check": None, "last_result": "ещё не проверялось
 SETTINGS = Path(__file__).resolve().parent.parent / ".settings.json"
 
 
-def auto_enabled():
+ORDERS_MINUTES = int(os.getenv("ORDERS_MINUTES", "5"))
+
+
+def settings():
     try:
-        return bool(json.loads(SETTINGS.read_text()).get("auto", False))
+        return json.loads(SETTINGS.read_text())
     except Exception:
-        return False   # по умолчанию бот сам в Uzum не заходит
+        return {}
+
+
+def set_setting(**kw):
+    s = settings()
+    s.update(kw)
+    SETTINGS.write_text(json.dumps(s))
+
+
+def auto_enabled():
+    return bool(settings().get("auto", False))   # по умолчанию бот сам в кабинет не заходит
 
 
 def set_auto(on):
-    SETTINGS.write_text(json.dumps({"auto": on}))
+    set_setting(auto=on)
+
+
+# ---------------------------------------------------------------- Open API: заказы, продажи, остатки
+
+def _openapi(fn):
+    def wrapper():
+        try:
+            from bot.openapi import OpenApi
+            fn(OpenApi())
+        except Exception as e:
+            tg.notify(f"⚠️ Open API: {e}")
+    return wrapper
+
+
+@_openapi
+def cmd_orders(api):
+    from bot.openapi import fmt_order
+    orders = api.orders("CREATED")
+    if not orders:
+        tg.notify("🛒 Новых заказов, ожидающих сборки, нет.")
+        return
+    tg.notify(f"🛒 Новых заказов: {len(orders)}")
+    for o in orders[:10]:
+        tg.notify(fmt_order(o))
+
+
+@_openapi
+def cmd_sales(api):
+    from bot.openapi import sales_report
+    tg.notify(sales_report(api, 0))
+
+
+@_openapi
+def cmd_yesterday(api):
+    from bot.openapi import sales_report
+    tg.notify(sales_report(api, 1))
+
+
+@_openapi
+def cmd_stocks(api):
+    from bot.openapi import stocks_report
+    tg.notify(stocks_report(api))
+
+
+def notify_on():
+    set_setting(notify=True)
+    tg.notify(f"🔔 Уведомления о новых заказах включены (проверка каждые {ORDERS_MINUTES} мин, "
+              "через официальный Open API). Выключить: /notify_off")
+    check_new_orders(silent_first=True)
+
+
+def notify_off():
+    set_setting(notify=False)
+    tg.notify("🔕 Уведомления о новых заказах выключены. Включить: /notify_on")
+
+
+def check_new_orders(silent_first=False):
+    """Новые заказы (CREATED), которых ещё не видели — сообщением в Telegram."""
+    try:
+        from bot.openapi import OpenApi, fmt_order
+        orders = OpenApi().orders("CREATED")
+    except Exception as e:
+        print("orders error:", e, flush=True)
+        return
+    seen = set(map(str, settings().get("seen_orders", [])))
+    new = [o for o in orders if str(o.get("id")) not in seen]
+    if new and not (silent_first and not seen):
+        for o in new[:10]:
+            tg.notify("🆕 " + fmt_order(o))
+    elif new and silent_first and not seen:
+        tg.notify(f"Сейчас ожидают сборки: {len(orders)}. О новых заказах сообщу.")
+    set_setting(seen_orders=(list(seen | {str(o.get('id')) for o in orders}))[-500:])
 
 
 def check():
@@ -78,9 +163,17 @@ def chat_probe():
 
 def main():
     commands = {"/check": manual_check, "/status": show_status, "/chatprobe": chat_probe,
-                "/auto_on": auto_on, "/auto_off": auto_off}
+                "/auto_on": auto_on, "/auto_off": auto_off,
+                "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
+                "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
+            {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
+            {"command": "sales", "description": "Продажи за сегодня"},
+            {"command": "yesterday", "description": "Продажи за вчера"},
+            {"command": "stocks", "description": "Остатки: что закончилось и заканчивается"},
+            {"command": "notify_on", "description": "Уведомлять о новых заказах"},
+            {"command": "notify_off", "description": "Не уведомлять о новых заказах"},
             {"command": "check", "description": "Проверить отзывы сейчас"},
             {"command": "status", "description": "Последняя проверка и режим"},
             {"command": "auto_on", "description": "Включить автопроверку (каждые 30 мин)"},
@@ -94,17 +187,24 @@ def main():
     except Exception as e:
         print("deleteWebhook:", e, flush=True)
     mode = "автопроверка ВКЛ" if auto_enabled() else "автопроверка ВЫКЛ, в Uzum захожу только по /check"
-    tg.notify(f"🟢 Бот отзывов Uzum запущен ({mode}).\n"
-              "/check — проверить сейчас\n/status — состояние\n/auto_on, /auto_off — автопроверка")
+    tg.notify(f"🟢 Бот Uzum запущен ({mode}).\n"
+              "Магазин: /orders заказы, /sales продажи сегодня, /yesterday вчера, /stocks остатки, "
+              "/notify_on уведомления о заказах\n"
+              "Отзывы: /check проверить, /status состояние, /auto_on, /auto_off")
     offset = None
     next_check = time.time() + CHECK_MINUTES * 60   # при запуске сам не заходит
+    next_orders = time.time() + 30
     while True:
+        if time.time() >= next_orders:
+            if settings().get("notify"):
+                check_new_orders()
+            next_orders = time.time() + ORDERS_MINUTES * 60
         if time.time() >= next_check:
             if auto_enabled():
                 check()
             next_check = time.time() + CHECK_MINUTES * 60
         try:
-            wait = max(1, min(50, int(next_check - time.time())))
+            wait = max(1, min(50, int(min(next_check, next_orders) - time.time())))
             params = {"timeout": wait, "allowed_updates": ["message", "callback_query"]}
             if offset:
                 params["offset"] = offset
