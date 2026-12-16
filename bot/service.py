@@ -77,6 +77,13 @@ def cmd_raworders(api):
         except Exception as e:
             lines.append(f"<code>{st:<17}</code> ошибка: {html.escape(str(e)[:120])}")
     try:
+        api.orders("PACKING")
+        lines += ["", "<b>Ответ Uzum на «В сборке» (PACKING):</b>",
+                  "<pre>" + html.escape(getattr(api, "last_raw", "")[:1200]) + "</pre>"]
+        lines.append("Магазины: " + html.escape(str(api.shop_ids())))
+    except Exception as e:
+        lines.append("PACKING: " + html.escape(str(e)[:200]))
+    try:
         now = datetime.now()
         items = api.sales(now - timedelta(days=7), now)
         ids = {i.get("orderId") for i in items}
@@ -88,7 +95,7 @@ def cmd_raworders(api):
                   "Позиции по схемам: " + (", ".join(f"{k}: {v}" for k, v in schemes.items()) or "нет")]
         if items:
             lines += ["", "<b>Пример позиции:</b>",
-                      "<pre>" + html.escape(json.dumps(items[0], ensure_ascii=False)[:1500]) + "</pre>"]
+                      "<pre>" + html.escape(json.dumps(items[0], ensure_ascii=False)[:600]) + "</pre>"]
     except Exception as e:
         lines.append("Финансы: ошибка " + html.escape(str(e)[:200]))
     tg.send("\n".join(lines))
@@ -381,6 +388,7 @@ def main():
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
+            {"command": "raworders", "description": "Диагностика заказов"},
             {"command": "sales", "description": "Продажи за сегодня"},
             {"command": "yesterday", "description": "Продажи за вчера"},
             {"command": "top", "description": "Топ товаров по продажам за 7 дней"},

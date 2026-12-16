@@ -39,10 +39,15 @@ class OpenApi:
                                  headers={"Authorization": key, "Accept": "application/json"})
         self._shops = None
 
-    def get(self, path, **params):
-        params = {k: (",".join(map(str, v)) if isinstance(v, (list, tuple)) else v)
-                  for k, v in params.items() if v is not None}
+    def get(self, path, _repeat=False, **params):
+        if _repeat:   # shopIds=1&shopIds=2 вместо shopIds=1,2
+            params = {k: ([str(x) for x in v] if isinstance(v, (list, tuple)) else v)
+                      for k, v in params.items() if v is not None}
+        else:
+            params = {k: (",".join(map(str, v)) if isinstance(v, (list, tuple)) else v)
+                      for k, v in params.items() if v is not None}
         r = self.http.get(path, params=params)
+        self.last_raw = f"{r.request.url}\nHTTP {r.status_code}\n{r.text[:1500]}"
         time.sleep(0.5)
         if r.status_code in (401, 403):
             raise OpenApiError("ключ Open API не подходит или отозван (HTTP %s)" % r.status_code)
@@ -66,9 +71,37 @@ class OpenApi:
 
     # ------------------------------------------------------------------ заказы FBS/DBS
 
+    @staticmethod
+    def _order_list(data):
+        """Список заказов из ответа любой формы."""
+        if isinstance(data, list):
+            return data
+        if not isinstance(data, dict):
+            return []
+        for key in ("payload", "data", "result"):
+            v = data.get(key)
+            if isinstance(v, list):
+                return v
+            if isinstance(v, dict):
+                for k2 in ("orders", "content", "items", "orderList", "list"):
+                    if isinstance(v.get(k2), list):
+                        return v[k2]
+        for k2 in ("orders", "content", "items", "orderList"):
+            if isinstance(data.get(k2), list):
+                return data[k2]
+        return []
+
     def orders(self, status="CREATED", size=50):
-        data = self.get("/v2/fbs/orders", shopIds=self.shop_ids(), status=status, page=0, size=size)
-        return (data.get("payload") or {}).get("orders") or []
+        ids = self.shop_ids()
+        data = self.get("/v2/fbs/orders", shopIds=ids, status=status, page=0, size=size)
+        out = self._order_list(data)
+        if not out and len(ids) > 1:
+            out = self._order_list(self.get("/v2/fbs/orders", _repeat=True, shopIds=ids, status=status,
+                                            page=0, size=size))
+        if not out and len(ids) > 1:   # по одному магазину
+            for sid in ids:
+                out += self._order_list(self.get("/v2/fbs/orders", shopIds=[sid], status=status, page=0, size=size))
+        return out
 
     def orders_count(self, status="CREATED"):
         data = self.get("/v2/fbs/orders/count", shopIds=self.shop_ids(), status=status)
