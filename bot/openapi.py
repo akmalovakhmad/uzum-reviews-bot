@@ -166,22 +166,23 @@ def photo_url(v, size="t_product_240_high"):
 
 # ---------------------------------------------------------------------- разбор позиции продажи
 
-PRICE_FIELDS = ("sellerPrice", "sellPrice", "price", "priceWithDiscount", "fullPrice", "skuPrice")
+PRICE_FIELDS = ("sellPrice", "sellerPrice", "price", "priceWithDiscount", "fullPrice", "skuPrice")
 
 
 def item_numbers(i):
-    """(отменено?, кол-во без отмен и возвратов, выручка, прибыль) по одной позиции из /v1/finance/orders.
-    Отмена бывает статусом CANCELED, а бывает полем cancelled (сколько штук отменено) при прежнем статусе."""
+    """(отменено?, продано штук, выручка, прибыль) по позиции из /v1/finance/orders.
+    По данным Uzum: amount — уже итоговое количество (возвраты из него вычтены, см. amountReturns),
+    цена за штуку — sellPrice; отмена — status CANCELED (comment/returnCause поясняют причину)."""
     amount = int(i.get("amount") or 0)
     cancelled = int(i.get("cancelled") or 0)
     returned = int(i.get("amountReturns") or 0)
-    qty = max(0, amount - cancelled - returned)
-    canceled = i.get("status") == "CANCELED" or (amount > 0 and qty == 0)
-    if canceled:
-        return True, 0, 0, 0
+    qty = max(0, amount - cancelled)
+    canceled = i.get("status") == "CANCELED" or (qty == 0 and (returned > 0 or cancelled > 0))
+    if canceled or qty == 0:
+        return canceled, 0, 0, 0
     price = next((int(i[f]) for f in PRICE_FIELDS if i.get(f)), 0)
     profit = int(i.get("sellerProfit") or 0)
-    if amount and qty < amount:          # частичная отмена — прибыль пропорционально
+    if cancelled and amount:            # частичная отмена — прибыль пропорционально
         profit = round(profit * qty / amount)
     return False, qty, price * qty, profit
 
