@@ -174,8 +174,11 @@ class OpenApi:
         return data.get("payload") or []
 
     def invoice_orders(self, invoice_id):
+        return [o.get("orderId") or o.get("id") for o in self.invoice_orders_full(invoice_id)]
+
+    def invoice_orders_full(self, invoice_id):
         data = self.get(f"/v1/fbs/invoice/{invoice_id}/orders")
-        return [o.get("orderId") or o.get("id") for o in (data.get("payload") or [])]
+        return data.get("payload") or []
 
     def invoice_act(self, invoice_id):
         """Акт поставки (PDF)."""

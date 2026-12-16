@@ -15,6 +15,7 @@ KINDS = {
     "act": "Акт поставки",
     "ilabels": "Этикетки заказов поставки",
     "accept": "Акт приёмки",
+    "pack": "Комплект документов A4",
 }
 
 
@@ -28,8 +29,9 @@ def order_buttons(order_id):
 def invoice_buttons(inv):
     iid = inv.get("id")
     status = ((inv.get("status") or {}).get("value") or "")
-    rows = [[tg.button("Акт поставки", f"doc:act:{iid}", "primary"),
-             tg.button("Этикетки заказов", f"doc:ilabels:{iid}", "success")]]
+    rows = [[tg.button("📥 Всё одним файлом A4", f"doc:pack:{iid}", "success")],
+            [tg.button("Акт поставки", f"doc:act:{iid}", "primary"),
+             tg.button("Этикетки заказов", f"doc:ilabels:{iid}")]]
     if status in ("ACCEPTED", "ACCEPTANCE_IN_PROGRESS"):
         rows.append([tg.button("Акт приёмки", f"doc:accept:{iid}")])
     return {"inline_keyboard": rows}
@@ -120,11 +122,80 @@ def send_invoice_labels(api, iid):
         raise RuntimeError(f"этикеток {len(ids) - len(fails)} из {len(ids)}; " + "; ".join(fails[:3]))
 
 
+def _sku_items(o):
+    out = []
+    for i in o.get("orderItems") or o.get("items") or []:
+        if not isinstance(i, dict):
+            continue
+        sku = i.get("skuId") or (i["sku"].get("id") if isinstance(i.get("sku"), dict) else i.get("sku"))
+        if sku:
+            out.append((int(sku), int(i.get("amount") or i.get("quantity") or 1)))
+    return out
+
+
+def pack_invoice(api, iid):
+    """Комплект поставки одним PDF A4: этикетки товаров, этикетки заказов, акт поставки (+ акт приёмки)."""
+    from bot import pack
+    rows = api.invoice_orders_full(iid)
+    ids = [r.get("orderId") or r.get("id") for r in rows]
+    if not ids:
+        raise RuntimeError("в поставке нет заказов")
+    notes = []
+    # товары поставки: из ответа поставки, иначе из активных заказов
+    skus, shop = {}, None
+    active = {}
+    for st in ("PACKING", "CREATED", "PENDING_DELIVERY", "DELIVERING"):
+        try:
+            for o in api.orders(st):
+                active[str(o.get("id"))] = o
+        except Exception:
+            pass
+    for r in rows:
+        oid = str(r.get("orderId") or r.get("id"))
+        items = _sku_items(r) or _sku_items(active.get(oid, {}))
+        shop = shop or active.get(oid, {}).get("shopId")
+        if not items:
+            notes.append(f"нет товаров у #{oid}")
+        for sku, q in items:
+            skus[sku] = skus.get(sku, 0) + q
+    sku_pdf = None
+    if skus:
+        try:
+            sku_pdf = api.sku_labels(shop or api.shop_ids()[0], list(skus.items()))
+        except Exception as e:
+            notes.append(f"этикетки товаров: {e}")
+    order_pdfs = []
+    for oid in ids[:100]:
+        try:
+            order_pdfs.append(api.label(oid, _label_size()))
+        except Exception as e:
+            notes.append(f"этикетка #{oid}: {e}")
+    acts = []
+    try:
+        acts.append(api.invoice_act(iid))
+    except Exception as e:
+        notes.append(f"акт поставки: {e}")
+    try:
+        acts.append(api.invoice_acceptance(iid))
+    except Exception:
+        pass   # акт приёмки появляется только после приёмки Uzum
+    if not (sku_pdf or order_pdfs or acts):
+        raise RuntimeError("Uzum не отдал ни одного документа: " + "; ".join(notes[:3]))
+    pdf = pack.build(sku_pdf, order_pdfs, acts, title=f"Поставка {iid}")
+    cap = (f"📥 <b>Поставка #{iid}</b> — всё на A4\n"
+           f"📦 Этикетки товаров: {sum(skus.values()) if sku_pdf else 0} шт.\n"
+           f"🏷 Этикетки заказов: {len(order_pdfs)}\n📄 Актов: {len(acts)}")
+    if notes:
+        cap += "\n\n⚠️ " + html.escape("; ".join(notes)[:500])
+    tg.send_document(f"postavka_{iid}_A4.pdf", pdf, caption=cap[:1024])
+    return pdf
+
+
 def run(kind, ref, api=None):
     """Выполнить «скачать документ»: kind из KINDS, ref — id заказа или поставки."""
     api = api or OpenApi()
     fn = {"olabel": send_order_label, "sku": send_sku_labels, "act": send_invoice_act,
-          "ilabels": send_invoice_labels, "accept": send_invoice_acceptance}.get(kind)
+          "ilabels": send_invoice_labels, "accept": send_invoice_acceptance, "pack": pack_invoice}.get(kind)
     if not fn:
         raise RuntimeError("неизвестный документ: " + str(kind))
     fn(api, int(ref))

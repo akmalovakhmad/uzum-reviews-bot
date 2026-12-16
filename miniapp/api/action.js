@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     const action = { type: body.type, review_id: body.review_id ?? null, chat_id: body.chat_id ?? null,
                      text: typeof body.text === 'string' ? body.text.slice(0, 1000) : null, at: Date.now() };
     if (body.type === 'doc') {
-      if (!['olabel', 'sku', 'act', 'ilabels', 'accept'].includes(body.kind) || !/^\d{1,15}$/.test(String(body.ref))) {
+      if (!['olabel', 'sku', 'act', 'ilabels', 'accept', 'pack'].includes(body.kind) || !/^\d{1,15}$/.test(String(body.ref))) {
         return res.status(400).json({ ok: false, error: 'bad_doc' });
       }
       action.kind = body.kind; action.ref = Number(body.ref);
