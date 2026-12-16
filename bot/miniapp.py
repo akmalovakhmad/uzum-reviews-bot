@@ -327,6 +327,12 @@ def build(with_reviews=False):
         errors.append(f"заказы: {e}")
         orders, counts, nearest = [], {"CREATED": 0, "PACKING": 0, "DELIVERING": 0}, None
     try:
+        from bot import docs
+        supplies = [docs.invoice_brief(i) for i in api.invoices(("CREATED", "ACCEPTANCE_IN_PROGRESS", "ACCEPTED"))[:15]]
+    except Exception as e:
+        errors.append(f"поставки: {e}")
+        supplies = prev.get("supplies") or []
+    try:
         stocks = _stocks(api)
     except Exception as e:
         errors.append(f"остатки: {e}")
@@ -344,7 +350,7 @@ def build(with_reviews=False):
         "periods": periods, "daily": daily,
         "orders": orders, "orders_count": counts, "nearest_deadline": nearest,
         "orders_error": _last.get("orders_error"), "recent_orders": _last.get("recent_orders", []),
-        "stocks": stocks,
+        "stocks": stocks, "supplies": supplies,
         "reviews": _reviews_block(),
         "chats": _chats_block(),
     }
@@ -422,6 +428,9 @@ def process_actions(with_reviews_on_refresh=True):
                 changed = True
             elif t == "refresh":
                 full = True
+            elif t == "doc":
+                from bot import docs
+                docs.run_safe(str(act.get("kind") or ""), act.get("ref"))
         except Exception as e:
             tg.notify(f"⚠️ Мини-приложение: не получилось ({t} #{rid}): {e}")
         done.append(a["id"])

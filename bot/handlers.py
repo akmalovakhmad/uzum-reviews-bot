@@ -97,6 +97,12 @@ def _callback(cq):
     if not _chat_ok(msg.get("chat", {})):
         return
     action, _, rid = (cq.get("data") or "").partition(":")
+    if action == "doc":
+        from bot import docs
+        kind, _, ref = rid.partition(":")
+        tg.api("answerCallbackQuery", callback_query_id=cq["id"], text=f"⏳ {docs.KINDS.get(kind, 'Файл')}: готовлю PDF…")
+        docs.run_safe(kind, ref)
+        return
     text = msg.get("text", "")
     if any(mark in text for mark in DONE_MARKS):
         tg.api("answerCallbackQuery", callback_query_id=cq["id"], text="Уже обработано")

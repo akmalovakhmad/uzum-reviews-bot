@@ -185,6 +185,31 @@ class OpenApi:
         """Акт приёмки (PDF) — после приёмки Uzum."""
         return self._pdf(f"/v1/fbs/invoice/{invoice_id}/closing-documents")
 
+    def barcode_type(self):
+        """id размера этикетки товара: BARCODE_TYPE_ID из .env, иначе первый из справочника Uzum."""
+        env = os.getenv("BARCODE_TYPE_ID", "").strip()
+        if env:
+            return int(env)
+        types = self.get("/v1/product/barcodes/types").get("barcodeLabelTypes") or []
+        if not types:
+            raise OpenApiError("Uzum не вернул размеры этикеток товара")
+        self.barcode_types = types
+        return int(types[0]["id"])
+
+    def sku_labels(self, shop_id, items):
+        """PDF этикеток товара (штрихкоды SKU). items: [(skuId, штук)]. Не более 100 SKU и 100 шт. каждого."""
+        t = self.barcode_type()
+        body = {"data": [{"skuId": s, "amount": min(int(q), 100), "barcodeTypeId": t} for s, q in items[:100]]}
+        r = self.http.post(f"/v1/product/shop/{shop_id}/barcodes/print", json=body,
+                           headers={"Accept": "application/pdf, application/json"})
+        time.sleep(0.5)
+        self.last_raw = f"{r.request.url}\nHTTP {r.status_code}\n" + ("[PDF]" if r.content[:4] == b"%PDF" else r.text[:600])
+        if r.status_code >= 400:
+            raise OpenApiError(f"этикетки товара → HTTP {r.status_code}: {r.text[:200]}")
+        if r.content[:4] != b"%PDF":
+            raise OpenApiError("Uzum не прислал PDF: " + r.text[:200])
+        return r.content
+
     def orders_count(self, status="CREATED"):
         data = self.get("/v2/fbs/orders/count", shopIds=self.shop_ids(), status=status)
         return int(data.get("payload") or 0)

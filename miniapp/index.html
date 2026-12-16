@@ -107,6 +107,15 @@ async function load(silent) {
   catch (e) { if (!silent || !S.data) S.err = e.message; }
   render();
 }
+async function doc(kind, ref) {
+  haptic('medium');
+  toast('⏳ Готовлю PDF — придёт в чат бота');
+  try { await api('/api/action', { type: 'doc', kind, ref: String(ref) }); setTimeout(() => toast('📎 Файл придёт в чат бота за ~30 сек'), 2300); }
+  catch (e) { toast('Не получилось: ' + e.message); }
+}
+function docBtn(label, kind, ref, primary) {
+  return `<button class="btn" style="flex:1;min-height:44px;padding:0 12px;font-size:13px;${primary ? 'background:var(--violet);color:#fff' : 'background:#FFFFFF12;color:var(--text)'}" onclick="doc('${kind}',${Number(ref)})">${label}</button>`;
+}
 function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 2200); }
 
 function topBar(title, sub) {
@@ -187,16 +196,28 @@ function recentCard(o) {
 function vOrders(d) {
   const rec = d.recent_orders || [];
   const err = d.orders_error ? `<div class="card" style="padding:12px;font-size:12px;color:var(--red)">Не удалось получить заказы FBS: ${esc(d.orders_error)}</div>` : '';
+  if (S.ordersStatus === 'SUP') {
+    const c1 = d.orders_count, sup = d.supplies || [];
+    return `${topBar('Поставки', 'FBS · акты и этикетки')}
+    ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c1.CREATED], ['PACKING', 'Сборка', c1.PACKING], ['SUP', 'Поставки', sup.length], ['DELIVERING', 'Доставка', c1.DELIVERING]], S.ordersStatus, 'setOrders')}
+    ${sup.length ? sup.map(v => `<article class="card fade" style="border-radius:24px;padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px;font-weight:600">Поставка №${esc(v.number)}</b><span style="margin-left:auto">${chip(v.status_text, v.status === 'ACCEPTED' ? 'var(--lime)' : 'var(--violet-soft)', v.status === 'ACCEPTED' ? '#C6F4321F' : '#7000FF2E')}</span></div>
+      <span style="font-size:13px;color:var(--muted)">Заказов: <b class="num" style="color:var(--text)">${esc(v.orders)}</b>${v.when ? ' · сдать <b class="num" style="color:var(--text)">' + esc(v.when) + '</b>' : ''}</span>
+      ${v.point ? `<span style="font-size:12px;color:var(--muted)">📍 ${esc(v.point)}</span>` : ''}
+      <div style="display:flex;gap:8px">${docBtn('📄 Акт поставки', 'act', v.id, true)}${docBtn('🏷 Этикетки заказов', 'ilabels', v.id)}</div>
+      ${['ACCEPTED', 'ACCEPTANCE_IN_PROGRESS'].includes(v.status) ? `<div style="display:flex">${docBtn('✅ Акт приёмки', 'accept', v.id)}</div>` : ''}
+    </article>`).join('') : '<div class="card empty">FBS-поставок нет. Создайте поставку в кабинете: FBS заказы → «Создать поставку».</div>'}`;
+  }
   if (S.ordersStatus === 'ALL') {
     const c0 = d.orders_count;
     return `${topBar('Заказы', 'Все схемы · 7 дней')}
-    ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c0.CREATED], ['PACKING', 'Сборка', c0.PACKING], ['DELIVERING', 'Доставка', c0.DELIVERING]], S.ordersStatus, 'setOrders')}
+    ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c0.CREATED], ['PACKING', 'Сборка', c0.PACKING], ['SUP', 'Поставки', (d.supplies || []).length], ['DELIVERING', 'Доставка', c0.DELIVERING]], S.ordersStatus, 'setOrders')}
     ${err}${rec.length ? rec.map(recentCard).join('') : '<div class="card empty">За последние 7 дней заказов нет.</div>'}`;
   }
   const list = d.orders.filter(o => S.ordersStatus === 'DELIVERING' ? ['PENDING_DELIVERY', 'DELIVERING'].includes(o.status) : o.status === S.ordersStatus);
   const c = d.orders_count;
   return `${topBar('Заказы', 'FBS · DBS — заказы со своего склада')}
-  ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c.CREATED], ['PACKING', 'Сборка', c.PACKING], ['DELIVERING', 'Доставка', c.DELIVERING]], S.ordersStatus, 'setOrders')}
+  ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c.CREATED], ['PACKING', 'Сборка', c.PACKING], ['SUP', 'Поставки', (d.supplies || []).length], ['DELIVERING', 'Доставка', c.DELIVERING]], S.ordersStatus, 'setOrders')}
   ${err}${list.length ? list.map(o => {
     const n = STAGE[o.status] || 1;
     const urgent = o.hours_left != null && o.hours_left < 3;
@@ -206,7 +227,8 @@ function vOrders(d) {
     ${o.items.map(it => `<div style="display:flex;align-items:center;gap:10px">${it.image ? `<img class="thumb" src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))">` : '<span class="thumb"></span>'}<span style="flex:1;font-size:13px;line-height:1.35">${esc(it.title)}</span><span class="num" style="font-size:13px;color:var(--muted)">×${esc(it.qty)}</span></div>`).join('')}
     <div class="steps" aria-label="Этап заказа">${['Создан', 'Сборка', 'Отгрузка', 'Доставка'].map((l, i) => `<div class="${i < n ? 'on' : ''}"><span></span><small>${l}</small></div>`).join('')}</div>
     <div style="display:flex;align-items:center;justify-content:space-between"><span class="num" style="font-size:18px;font-weight:600">${money(o.price)}<span class="unit">сум</span></span>
-    <a class="btn" style="min-height:44px;padding:0 16px;font-size:13px;background:var(--text);color:#0B0B0F" href="https://seller.uzum.uz" target="_blank" rel="noopener">В кабинете ${ic('arrow', 16, 2.2)}</a></div>
+    <a style="font-size:12px;color:var(--muted);text-decoration:none" href="https://seller.uzum.uz" target="_blank" rel="noopener">В кабинете →</a></div>
+    <div style="display:flex;gap:8px">${docBtn('🏷 Этикетка заказа', 'olabel', o.id, true)}${docBtn('📦 Этикетки товара', 'sku', o.id)}</div>
     </article>`;
   }).join('') : '<div class="card empty">Здесь пусто — заказов FBS с таким статусом нет. Заказы со склада Uzum (FBO) смотрите во вкладке «Все».</div>'}`;
 }

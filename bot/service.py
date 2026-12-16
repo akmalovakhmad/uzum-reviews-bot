@@ -60,9 +60,10 @@ def cmd_orders(api):
     if not orders:
         tg.send("🛒 Новых заказов, ожидающих сборки, <b>нет</b>.")
         return
+    from bot import docs
     tg.send(f"🛒 <b>Ждут сборки: {len(orders)}</b>")
     for o in orders[:10]:
-        tg.send(fmt_order(o))
+        tg.send(fmt_order(o), docs.order_buttons(o.get("id")))
 
 
 @_openapi
@@ -94,48 +95,29 @@ def cmd_labels(api):
 
 @_openapi
 def cmd_supplies(api):
-    """FBS-поставки: акт поставки + этикетки всех заказов поставки, PDF в чат."""
-    import html
-    invs = api.invoices()
+    """FBS-поставки с кнопками: акт поставки, этикетки заказов, акт приёмки."""
+    from bot import docs
+    invs = api.invoices(("CREATED", "ACCEPTANCE_IN_PROGRESS", "ACCEPTED"))
     if not invs:
-        tg.send("🚚 Открытых FBS-поставок <b>нет</b>. Создайте поставку в кабинете: FBS заказы → «Создать поставку».")
+        tg.send("🚚 FBS-поставок <b>нет</b>. Создайте поставку в кабинете: FBS заказы → «Создать поставку».")
         return
-    size = os.getenv("LABEL_SIZE", "LARGE")
-    for inv in invs[:5]:
-        iid = inv.get("id")
-        st = (inv.get("status") or {}).get("text") or (inv.get("status") or {}).get("value") or ""
-        slot = inv.get("timeSlot") or {}
-        point = (inv.get("dropOffPoint") or {}).get("address") or (inv.get("stock") or {}).get("address") or ""
-        when = ""
-        if slot.get("timeFrom"):
-            from bot.openapi import to_dt
-            a = to_dt(slot["timeFrom"])
-            when = a.strftime("%d.%m %H:%M") if a else str(slot["timeFrom"])
-        head = (f"🚚 <b>Поставка №{inv.get('number') or iid}</b> · {html.escape(st)}\n"
-                f"Заказов: {inv.get('numberOrders') or 0}" + (f" · сдать {when}" if when else "") +
-                (f"\n📍 {html.escape(point)}" if point else ""))
-        fails = []
-        try:
-            tg.send_document(f"akt_postavki_{inv.get('number') or iid}.pdf", api.invoice_act(iid), caption=head + "\n\n📄 Акт поставки")
-        except Exception as e:
-            tg.send(head)
-            fails.append("акт: " + html.escape(str(e)[:150]))
-        try:
-            ids = api.invoice_orders(iid)
-        except Exception as e:
-            ids = []
-            fails.append("заказы поставки: " + html.escape(str(e)[:150]))
-        sent = 0
-        for oid in ids[:40]:
-            try:
-                tg.send_document(f"label_{oid}.pdf", api.label(oid, size), caption=f"🏷 Заказ <b>#{oid}</b> · поставка №{inv.get('number') or iid}")
-                sent += 1
-            except Exception as e:
-                fails.append(f"#{oid}: " + html.escape(str(e)[:120]))
-        msg = f"✅ Поставка №{inv.get('number') or iid}: этикеток {sent} из {len(ids)}"
-        if fails:
-            msg += "\n⚠️ " + "\n⚠️ ".join(fails[:5]) + "\n<pre>" + html.escape(getattr(api, "last_raw", "")[:500]) + "</pre>"
-        tg.send(msg)
+    tg.send(f"🚚 <b>FBS-поставки: {len(invs)}</b>\nНажмите кнопку — PDF придёт сюда.")
+    for inv in invs[:8]:
+        tg.send(docs.invoice_text(inv), docs.invoice_buttons(inv))
+
+
+@_openapi
+def cmd_fbs(api):
+    """Заказы «В сборке» с кнопками этикеток."""
+    from bot import docs
+    from bot.openapi import fmt_order
+    orders = api.orders("PACKING")
+    if not orders:
+        tg.send("📦 Заказов «В сборке» <b>нет</b>.")
+        return
+    tg.send(f"📦 <b>В сборке: {len(orders)}</b>")
+    for o in orders[:15]:
+        tg.send(fmt_order(o), docs.order_buttons(o.get("id")))
 
 
 @_openapi
@@ -356,7 +338,8 @@ def check_new_orders(silent_first=False):
     new = [o for o in orders if str(o.get("id")) not in seen]
     if new and not (silent_first and not seen):
         for o in new[:10]:
-            tg.send("🆕 <b>Новый заказ!</b>\n" + fmt_order(o), effect=tg.EFFECT_PARTY)
+            from bot import docs
+            tg.send("🆕 <b>Новый заказ!</b>\n" + fmt_order(o), docs.order_buttons(o.get("id")), effect=tg.EFFECT_PARTY)
     elif new and silent_first and not seen:
         tg.notify(f"Сейчас ожидают сборки: {len(orders)}. О новых заказах сообщу.")
     set_setting(seen_orders=(list(seen | {str(o.get('id')) for o in orders}))[-500:])
@@ -458,15 +441,16 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/labels": cmd_labels, "/supplies": cmd_supplies, "/rawphoto": cmd_rawphoto,
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/labels": cmd_labels, "/supplies": cmd_supplies, "/packing": cmd_fbs, "/rawphoto": cmd_rawphoto,
                 "/chats": cmd_chats, "/rawchat": cmd_rawchat,
                 "/top": cmd_top}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
-            {"command": "supplies", "description": "FBS-поставки: акт + этикетки (PDF)"},
-            {"command": "labels", "description": "Этикетки FBS-заказов (PDF)"},
+            {"command": "supplies", "description": "🚚 Поставки FBS: акт и этикетки"},
+            {"command": "packing", "description": "📦 В сборке: этикетки заказа и товара"},
+            {"command": "labels", "description": "🏷 Все этикетки заказов одним разом"},
             {"command": "raworders", "description": "Диагностика заказов"},
             {"command": "sales", "description": "Продажи за сегодня"},
             {"command": "yesterday", "description": "Продажи за вчера"},
