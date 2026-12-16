@@ -197,7 +197,15 @@ class OpenApi:
         if not types:
             raise OpenApiError("Uzum не вернул размеры этикеток товара")
         self.barcode_types = types
-        return int(types[0]["id"])
+        # нужен размер 48,5×25,4 мм — ищем ближайший (в справочнике мм или см — сравниваем оба варианта)
+        def dist(t):
+            a, b = float(t.get("length") or 0), float(t.get("width") or 0)
+            best = 1e9
+            for k in (1, 10):
+                x, y = sorted((a * k, b * k), reverse=True)
+                best = min(best, abs(x - 48.5) + abs(y - 25.4))
+            return best
+        return int(min(types, key=dist)["id"])
 
     def sku_labels(self, shop_id, items):
         """PDF этикеток товара (штрихкоды SKU). items: [(skuId, штук)]. Не более 100 SKU и 100 шт. каждого."""

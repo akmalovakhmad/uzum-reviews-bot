@@ -11,8 +11,9 @@ from pypdf.generic import RectangleObject
 
 MM = 72 / 25.4
 A4_W, A4_H = 210 * MM, 297 * MM
-MARGIN = 8 * MM
-GAP = 3 * MM
+MARGIN = 5 * MM      # поле листа (принтеры не печатают у самого края)
+GAP = 0              # этикетки вплотную, как в кабинете Uzum; режем по тонким линиям
+SKU_SIZE = (48.5, 25.4)   # этикетка товара Uzum, мм
 
 
 def _pages(pdf_bytes):
@@ -31,9 +32,8 @@ def _cut_marks(page, x, y, w, h):
     from reportlab.pdfgen import canvas
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(A4_W, A4_H))
-    c.setStrokeGray(0.7)
-    c.setLineWidth(0.3)
-    c.setDash(2, 2)
+    c.setStrokeGray(0.8)
+    c.setLineWidth(0.25)
     c.rect(x, y, w, h)
     c.save()
     page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
@@ -63,18 +63,39 @@ def _title(page, text):
     page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
 
 
-def impose(label_pages, writer, title=""):
-    """Разложить этикетки на листы A4 в натуральном размере."""
+def _is_sheet(page):
+    w, h = _size(page)
+    return w > 150 * MM and h > 200 * MM    # уже лист A4 (Uzum сам разложил) — не трогаем
+
+
+def impose(label_pages, writer, title="", target_mm=None):
+    """Разложить этикетки на листы A4. target_mm=(ш, в) — привести к точному размеру, иначе натуральный."""
+    sheets = [p for p in label_pages if _is_sheet(p)]
+    label_pages = [p for p in label_pages if not _is_sheet(p)]
+    append_fit(sheets, writer)
     if not label_pages:
         return
     usable_w, usable_h = A4_W - 2 * MARGIN, A4_H - 2 * MARGIN
+    mx, my = MARGIN, MARGIN
+    if target_mm:   # стандартный лист наклеек A4 (48,5×25,4 → 4×11 = 44 шт.): сетка по центру листа
+        cw, ch = target_mm[0] * MM, target_mm[1] * MM
+        cols, rows = int((usable_w + 0.1) // cw), int((usable_h + 0.1) // ch)
+        mx, my = (A4_W - cols * cw) / 2, (A4_H - rows * ch) / 2
+        usable_w, usable_h = cols * cw, rows * ch
+        title = ""   # лист наклеек без подписи
     page, x, y, row_h = None, 0, 0, 0
     for src in label_pages:
-        w, h = _size(src)
-        scale = 1.0
-        if w > usable_w or h > usable_h:          # больше листа — уменьшаем, иначе 1:1
-            scale = min(usable_w / w, usable_h / h)
-        w, h = w * scale, h * scale
+        sw, sh = _size(src)
+        if target_mm:   # ячейка ровно 48,5×25,4 мм, содержимое вписано по центру
+            w, h = target_mm[0] * MM, target_mm[1] * MM
+            if (sw > sh) != (w > h):
+                w, h = h, w
+            scale = min(w / sw, h / sh)
+        else:
+            scale = 1.0
+            if sw > usable_w or sh > usable_h:   # больше листа — уменьшаем
+                scale = min(usable_w / sw, usable_h / sh)
+            w, h = sw * scale, sh * scale
         if page is not None and x + w > usable_w + 0.1:   # новая строка
             x, y, row_h = 0, y + row_h + GAP, 0
         if page is None or y + h > usable_h + 0.1:         # новый лист
@@ -84,9 +105,10 @@ def impose(label_pages, writer, title=""):
             if title:
                 _title(page, title)
             x, y, row_h = 0, 0, 0
-        px, py = MARGIN + x, A4_H - MARGIN - y - h
+        px, py = mx + x, A4_H - my - y - h
         box = src.cropbox or src.mediabox
-        t = Transformation().translate(-float(box.left), -float(box.bottom)).scale(scale).translate(px, py)
+        ox, oy = (w - sw * scale) / 2, (h - sh * scale) / 2
+        t = Transformation().translate(-float(box.left), -float(box.bottom)).scale(scale).translate(px + ox, py + oy)
         page.merge_transformed_page(src, t)
         _cut_marks(page, px, py, w, h)
         x += w + GAP
@@ -114,7 +136,7 @@ def build(sku_pdf=None, order_pdfs=(), act_pdfs=(), title=""):
     """sku_pdf: bytes PDF этикеток товара; order_pdfs: [bytes]; act_pdfs: [bytes]. → bytes A4 PDF."""
     w = PdfWriter()
     if sku_pdf:
-        impose(_pages(sku_pdf), w, (title + " · этикетки товаров").strip(" ·"))
+        impose(_pages(sku_pdf), w, (title + " · этикетки товаров 48,5×25,4 мм").strip(" ·"), target_mm=SKU_SIZE)
     order_pages = [p for b in order_pdfs for p in _pages(b)]
     impose(order_pages, w, (title + " · этикетки заказов").strip(" ·"))
     for a in act_pdfs:
