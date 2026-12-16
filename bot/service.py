@@ -298,6 +298,48 @@ def chat_probe():
         tg.notify(f"⚠️ Поиск чатов: {e}")
 
 
+def _code_version():
+    """Версия кода = коммит git (меняется только при обновлении бота)."""
+    root = Path(__file__).resolve().parent.parent / ".git"
+    try:
+        head = (root / "HEAD").read_text().strip()
+        if head.startswith("ref:"):
+            ref = root / head.split(" ", 1)[1]
+            return ref.read_text().strip() if ref.exists() else head
+        return head
+    except Exception:
+        return "unknown"
+
+
+def _startup_message():
+    """Приветствие — только после обновления кода. Частые перезапуски — одно предупреждение."""
+    st = settings()
+    now = time.time()
+    starts = [t for t in st.get("starts", []) if now - t < 15 * 60] + [now]
+    set_setting(starts=starts[-10:])
+    version = _code_version()
+    try:
+        if version != st.get("started_version"):
+            set_setting(started_version=version)
+            mode = "автопроверка ВКЛ" if auto_enabled() else "автопроверка ВЫКЛ, в Uzum захожу только по /check"
+            tg.send(f"🟢 <b>Бот Uzum обновлён и запущен</b>\n<i>{mode}</i>\n\n"
+                    "Все команды — в меню слева от поля ввода, приложение — кнопка «Магазин».")
+        elif len(starts) >= 3 and not st.get("restart_warned_at", 0) > now - 3600:
+            set_setting(restart_warned_at=now)
+            tg.send(f"⚠️ Бот перезапустился {len(starts)} раз за 15 минут — похоже, он падает. "
+                    "Пришлите Claude вывод команды на сервере:\n<code>journalctl -u uzum-bot -n 40 --no-pager</code>")
+    except Exception as e:
+        print("startup message:", e, flush=True)
+
+
+def _safe(fn, *a):
+    try:
+        fn(*a)
+    except Exception as e:   # одна сломанная задача не роняет весь бот
+        print(f"{getattr(fn, '__name__', fn)} error:", e, flush=True)
+        traceback.print_exc()
+
+
 def main():
     commands = {"/check": manual_check, "/status": show_status, "/chatprobe": chat_probe,
                 "/auto_on": auto_on, "/auto_off": auto_off,
@@ -331,14 +373,7 @@ def main():
         tg.api("deleteWebhook")          # используем опрос, а не webhook
     except Exception as e:
         print("deleteWebhook:", e, flush=True)
-    mode = "автопроверка ВКЛ" if auto_enabled() else "автопроверка ВЫКЛ, в Uzum захожу только по /check"
-    tg.send(f"🟢 <b>Бот Uzum запущен</b>\n<i>{mode}</i>\n\n"
-            "<b>Магазин</b>\n<blockquote>/orders — заказы на сборку\n/sales — продажи сегодня\n"
-            "/yesterday — продажи вчера\n/stocks — остатки\n/notify_on — уведомления о заказах</blockquote>\n"
-            "<b>Отзывы</b>\n<blockquote>/check — проверить сейчас\n/status — состояние\n"
-            "/auto_on, /auto_off — автопроверка отзывов и чатов</blockquote>\n"
-            "<b>Чаты</b>\n<blockquote>/chats — сообщения покупателей без ответа</blockquote>\n"
-            "🎨 /icons — свои Premium-эмодзи на кнопках")
+    _startup_message()
     offset = None
     next_check = time.time() + CHECK_MINUTES * 60   # при запуске сам не заходит
     next_orders = time.time() + 30
@@ -353,25 +388,25 @@ def main():
         print("menu button:", ex, flush=True)
     while True:
         if time.time() >= next_app:
-            miniapp_sync()   # данные для мини-приложения
+            _safe(miniapp_sync)   # данные для мини-приложения
             next_app = time.time() + int(os.getenv("MINIAPP_MINUTES", "10")) * 60
         if time.time() >= next_chats:
             if auto_enabled():
-                chats_auto()   # новые сообщения покупателей — вместе с автопроверкой отзывов
+                _safe(chats_auto)   # новые сообщения покупателей — вместе с автопроверкой отзывов
             next_chats = time.time() + int(os.getenv("CHAT_MINUTES", "15")) * 60
         if time.time() >= next_actions:
-            miniapp_actions()   # нажатия кнопок в мини-приложении
+            _safe(miniapp_actions)   # нажатия кнопок в мини-приложении
             next_actions = time.time() + 30
         if time.time() >= next_sheet:
-            sheet_auto()   # таблица закончившихся товаров — раз в 2 часа
+            _safe(sheet_auto)   # таблица закончившихся товаров — раз в 2 часа
             next_sheet = time.time() + 2 * 3600
         if time.time() >= next_orders:
             if settings().get("notify"):
-                check_new_orders()
+                _safe(check_new_orders)
             next_orders = time.time() + ORDERS_MINUTES * 60
         if time.time() >= next_check:
             if auto_enabled():
-                check()
+                _safe(check)
             next_check = time.time() + CHECK_MINUTES * 60
         try:
             wait = max(1, min(50, int(min(next_check, next_orders, next_sheet, next_app, next_actions, next_chats) - time.time())))
