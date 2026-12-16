@@ -25,6 +25,19 @@ class OpenApiError(Exception):
     pass
 
 
+def to_dt(v):
+    """Дата из ответа Uzum в любом виде: миллисекунды, секунды или ISO-строка → datetime (Ташкент) или None."""
+    if v in (None, "", 0):
+        return None
+    try:
+        if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().lstrip("-").isdigit()):
+            n = float(v)
+            return datetime.fromtimestamp(n / 1000 if n > 1e11 else n, TZ)
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(TZ)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
 def money(v):
     return f"{int(v or 0):,}".replace(",", " ") + " сум"
 
@@ -298,11 +311,9 @@ def fmt_order(o):
                       for i in items[:6])
     until_txt = ""
     if o.get("acceptUntil"):
-        try:
-            dt = datetime.fromisoformat(o["acceptUntil"].replace("Z", "+00:00")).astimezone(TZ)
-            until_txt = f"\n⏰ Принять до <b>{dt.strftime('%d.%m %H:%M')}</b>"
-        except ValueError:
-            until_txt = f"\n⏰ Принять до {e(o['acceptUntil'])}"
+        dt = to_dt(o["acceptUntil"])
+        until_txt = (f"\n⏰ Принять до <b>{dt.strftime('%d.%m %H:%M')}</b>" if dt
+                     else f"\n⏰ Принять до {e(str(o['acceptUntil']))}")
     status = STATUS_RU.get(o.get("status"), o.get("status"))
     return (f"🛒 <b>Заказ #{o.get('id')}</b> · {e(str(o.get('scheme', '')))} · {e(str(status))}\n"
             f"<blockquote>{lines}</blockquote>\n💰 <b>{money(o.get('price'))}</b>{until_txt}")

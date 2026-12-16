@@ -175,14 +175,15 @@ def _orders(api):
         for o in lst[:30]:
             until, left = None, None
             if o.get("acceptUntil"):
-                try:
-                    dt = datetime.fromisoformat(o["acceptUntil"].replace("Z", "+00:00")).astimezone()
+                from bot.openapi import to_dt
+                dt = to_dt(o["acceptUntil"])
+                if dt:
                     until = dt.strftime("%d.%m %H:%M")
                     left = round((dt.timestamp() - time.time()) / 3600, 1)
-                    if st == "CREATED" and (nearest is None or dt.timestamp() < nearest[0]):
+                    if st in ("CREATED", "PACKING") and (nearest is None or dt.timestamp() < nearest[0]):
                         nearest = (dt.timestamp(), until)
-                except ValueError:
-                    until = o["acceptUntil"]
+                else:
+                    until = str(o["acceptUntil"])
             out.append({"id": o.get("id"), "scheme": o.get("scheme") or "", "status": st, "price": o.get("price") or 0,
                         "accept_until": until, "hours_left": left,
                         "items": [{"title": _first(i, "productTitle", "skuTitle", "title") or "Товар",

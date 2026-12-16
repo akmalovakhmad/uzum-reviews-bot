@@ -108,11 +108,9 @@ def cmd_supplies(api):
         point = (inv.get("dropOffPoint") or {}).get("address") or (inv.get("stock") or {}).get("address") or ""
         when = ""
         if slot.get("timeFrom"):
-            try:
-                a = datetime.fromisoformat(slot["timeFrom"].replace("Z", "+00:00")).astimezone()
-                when = a.strftime("%d.%m %H:%M")
-            except ValueError:
-                when = slot["timeFrom"]
+            from bot.openapi import to_dt
+            a = to_dt(slot["timeFrom"])
+            when = a.strftime("%d.%m %H:%M") if a else str(slot["timeFrom"])
         head = (f"🚚 <b>Поставка №{inv.get('number') or iid}</b> · {html.escape(st)}\n"
                 f"Заказов: {inv.get('numberOrders') or 0}" + (f" · сдать {when}" if when else "") +
                 (f"\n📍 {html.escape(point)}" if point else ""))
