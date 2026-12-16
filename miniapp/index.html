@@ -94,7 +94,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const money = v => Math.round(+v || 0).toLocaleString('ru-RU').replace(/,/g, ' ');
 const haptic = (t = 'light') => { try { tg?.HapticFeedback?.impactOccurred(t); } catch (e) {} };
 
-const S = { topBy: 'revenue', tab: 'main', period: 'today', ordersStatus: 'CREATED', stockFilter: 'out', reviewFilter: 'todo', q: '', data: null, err: null, editing: null, pending: {} };
+const S = { topBy: 'revenue', tab: 'main', period: 'today', ordersStatus: 'ALL', stockFilter: 'out', reviewFilter: 'todo', q: '', data: null, err: null, editing: null, pending: {} };
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Init-Data': tg?.initData || '', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -172,12 +172,32 @@ function topBlock(p, lbl) {
 }
 function setTop(v) { S.topBy = v; try { tg?.HapticFeedback?.selectionChanged(); } catch (e) {} render(); }
 const STAGE = { CREATED: 1, PACKING: 2, PENDING_DELIVERY: 3, DELIVERING: 4 };
+const ORD_ST = { CANCELED: 'Отменён', COMPLETED: 'Выполнен', DELIVERED: 'Доставлен', TO_WITHDRAW: 'Выдан', PROCESSING: 'В работе', RETURNED: 'Возврат', PENDING_CANCELLATION: 'Отменяется' };
+function recentCard(o) {
+  const st = o.canceled ? 'Отменён' : (ORD_ST[o.status] || o.status || 'Оплачен');
+  const [c, bg] = o.canceled ? ['var(--red)', '#FF8A8A1F'] : ['var(--lime)', '#C6F4321F'];
+  return `<article class="card fade" style="border-radius:24px;padding:14px;display:flex;flex-direction:column;gap:12px${o.canceled ? ';opacity:.75' : ''}">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b class="num" style="font-size:14px;font-weight:600">#${esc(o.id)}</b>${o.scheme ? `<span style="padding:3px 8px;border-radius:8px;background:#FFFFFF12;font-size:11px;font-weight:700;color:#D4D4DC">${esc(o.scheme)}</span>` : ''}
+    <span class="num" style="font-size:12px;color:var(--muted)">${esc(o.date)}</span><span style="margin-left:auto">${chip(st, c, bg)}</span></div>
+    ${o.items.map(it => `<div style="display:flex;align-items:center;gap:10px">${it.image ? `<img class="thumb" src="${esc(it.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))">` : '<span class="thumb"></span>'}<span style="flex:1;font-size:13px;line-height:1.35${it.canceled ? ';text-decoration:line-through;color:var(--muted)' : ''}">${esc(it.title)}</span><span class="num" style="font-size:13px;color:var(--muted)">×${esc(it.qty)}</span></div>`).join('')}
+    ${o.canceled && o.comment ? `<span style="font-size:12px;color:var(--muted)">${esc(o.comment)}</span>` : ''}
+    ${o.canceled ? '' : `<span class="num" style="font-size:18px;font-weight:600">${money(o.revenue)}<span class="unit">сум</span></span>`}
+  </article>`;
+}
 function vOrders(d) {
+  const rec = d.recent_orders || [];
+  const err = d.orders_error ? `<div class="card" style="padding:12px;font-size:12px;color:var(--red)">Не удалось получить заказы FBS: ${esc(d.orders_error)}</div>` : '';
+  if (S.ordersStatus === 'ALL') {
+    const c0 = d.orders_count;
+    return `${topBar('Заказы', 'Все схемы · 7 дней')}
+    ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c0.CREATED], ['PACKING', 'Сборка', c0.PACKING], ['DELIVERING', 'Доставка', c0.DELIVERING]], S.ordersStatus, 'setOrders')}
+    ${err}${rec.length ? rec.map(recentCard).join('') : '<div class="card empty">За последние 7 дней заказов нет.</div>'}`;
+  }
   const list = d.orders.filter(o => S.ordersStatus === 'DELIVERING' ? ['PENDING_DELIVERY', 'DELIVERING'].includes(o.status) : o.status === S.ordersStatus);
   const c = d.orders_count;
-  return `${topBar('Заказы', 'FBS · DBS')}
-  ${seg([['CREATED', 'Новые', c.CREATED], ['PACKING', 'Сборка', c.PACKING], ['DELIVERING', 'Доставка', c.DELIVERING]], S.ordersStatus, 'setOrders')}
-  ${list.length ? list.map(o => {
+  return `${topBar('Заказы', 'FBS · DBS — заказы со своего склада')}
+  ${seg([['ALL', 'Все', rec.length], ['CREATED', 'Новые', c.CREATED], ['PACKING', 'Сборка', c.PACKING], ['DELIVERING', 'Доставка', c.DELIVERING]], S.ordersStatus, 'setOrders')}
+  ${err}${list.length ? list.map(o => {
     const n = STAGE[o.status] || 1;
     const urgent = o.hours_left != null && o.hours_left < 3;
     return `<article class="card fade" style="border-radius:24px;padding:14px;display:flex;flex-direction:column;gap:12px">
@@ -188,7 +208,7 @@ function vOrders(d) {
     <div style="display:flex;align-items:center;justify-content:space-between"><span class="num" style="font-size:18px;font-weight:600">${money(o.price)}<span class="unit">сум</span></span>
     <a class="btn" style="min-height:44px;padding:0 16px;font-size:13px;background:var(--text);color:#0B0B0F" href="https://seller.uzum.uz" target="_blank" rel="noopener">В кабинете ${ic('arrow', 16, 2.2)}</a></div>
     </article>`;
-  }).join('') : '<div class="card empty">Здесь пусто — заказов с таким статусом нет.</div>'}`;
+  }).join('') : '<div class="card empty">Здесь пусто — заказов FBS с таким статусом нет. Заказы со склада Uzum (FBO) смотрите во вкладке «Все».</div>'}`;
 }
 
 function vStocks(d) {

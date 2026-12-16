@@ -65,6 +65,35 @@ def cmd_orders(api):
         tg.send(fmt_order(o))
 
 
+@_openapi
+def cmd_raworders(api):
+    """Диагностика: сколько заказов FBS в каждом статусе и сколько заказов за 7 дней по финансам (все схемы)."""
+    import html
+    from datetime import datetime, timedelta
+    lines = ["🔎 <b>Заказы — диагностика</b>", "", "<b>FBS/DBS (Open API):</b>"]
+    for st in ("CREATED", "PACKING", "PENDING_DELIVERY", "DELIVERING", "DELIVERED", "COMPLETED", "CANCELED"):
+        try:
+            lines.append(f"<code>{st:<17}</code> {len(api.orders(st))}")
+        except Exception as e:
+            lines.append(f"<code>{st:<17}</code> ошибка: {html.escape(str(e)[:120])}")
+    try:
+        now = datetime.now()
+        items = api.sales(now - timedelta(days=7), now)
+        ids = {i.get("orderId") for i in items}
+        schemes = {}
+        for i in items:
+            k = str(i.get("scheme") or i.get("orderType") or "?")
+            schemes[k] = schemes.get(k, 0) + 1
+        lines += ["", f"<b>Все заказы за 7 дней (финансы):</b> {len(ids)}",
+                  "Позиции по схемам: " + (", ".join(f"{k}: {v}" for k, v in schemes.items()) or "нет")]
+        if items:
+            lines += ["", "<b>Пример позиции:</b>",
+                      "<pre>" + html.escape(json.dumps(items[0], ensure_ascii=False)[:1500]) + "</pre>"]
+    except Exception as e:
+        lines.append("Финансы: ошибка " + html.escape(str(e)[:200]))
+    tg.send("\n".join(lines))
+
+
 def _sales(api, days_back):
     from bot.openapi import sales_report
     text, revenue = sales_report(api, days_back)
@@ -345,7 +374,7 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/rawphoto": cmd_rawphoto,
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/rawphoto": cmd_rawphoto,
                 "/chats": cmd_chats, "/rawchat": cmd_rawchat,
                 "/top": cmd_top}
     try:   # меню команд у кнопки «/» в Telegram

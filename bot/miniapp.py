@@ -64,12 +64,25 @@ def _sales(api):
     days = defaultdict(lambda: {"revenue": 0, "profit": 0, "qty": 0, "orders": set(), "canceled": set()})
     from bot.openapi import item_numbers, photo_url
     prod_days = []   # (дата, ключ товара, название, фото, qty, revenue, profit, orderId)
+    recent = {}
     for i in items:
         dt = _ts(i.get("date"))
         if not dt:
             continue
         d = days[dt.date()]
         canceled, qty, revenue, profit = item_numbers(i)
+        if dt.date() >= (today - timedelta(days=6)).date():
+            oid = str(i.get("orderId") or id(i))
+            o = recent.setdefault(oid, {"id": oid, "ts": dt.timestamp(), "date": dt.strftime("%d.%m %H:%M"),
+                                        "scheme": i.get("scheme") or i.get("orderType") or "",
+                                        "status": i.get("status") or "", "revenue": 0, "canceled": True,
+                                        "comment": i.get("comment") or "", "items": []})
+            o["revenue"] += revenue
+            o["canceled"] = o["canceled"] and canceled
+            if len(o["items"]) < 6:
+                o["items"].append({"title": i.get("productTitle") or i.get("skuTitle") or "Товар",
+                                   "qty": qty if not canceled else (int(i.get("amount") or 0) + int(i.get("amountReturns") or 0) or 1),
+                                   "image": photo_url(i.get("productImage")), "canceled": canceled})
         if canceled:
             d["canceled"].add(i.get("orderId") or id(i))
             continue
@@ -122,6 +135,7 @@ def _sales(api):
     daily = [{"label": DAYS_RU[(t - timedelta(6 - n)).weekday()],
               "revenue": days[t - timedelta(6 - n)]["revenue"] if (t - timedelta(6 - n)) in days else 0}
              for n in range(7)]
+    _last["recent_orders"] = sorted(recent.values(), key=lambda o: -o["ts"])[:60]
     return p, daily
 
 
@@ -149,11 +163,13 @@ def _image(*objs):
 
 def _orders(api):
     out, counts, nearest = [], {}, None
+    _last["orders_error"] = None
     for st in ("CREATED", "PACKING", "PENDING_DELIVERY", "DELIVERING"):
         try:
             lst = api.orders(st)
         except Exception as e:
             print("orders", st, e, flush=True)
+            _last["orders_error"] = str(e)[:200]
             lst = []
         counts[st] = len(lst)
         for o in lst[:30]:
@@ -311,6 +327,7 @@ def build(with_reviews=False):
         "sheet_url": os.getenv("SHEET_URL", ""),
         "periods": periods, "daily": daily,
         "orders": orders, "orders_count": counts, "nearest_deadline": nearest,
+        "orders_error": _last.get("orders_error"), "recent_orders": _last.get("recent_orders", []),
         "stocks": _stocks(api),
         "reviews": _reviews_block(),
         "chats": _chats_block(),
