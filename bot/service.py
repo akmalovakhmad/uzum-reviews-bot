@@ -242,8 +242,11 @@ def miniapp_sync():
         miniapp.sync(with_reviews=use_cabinet)
         if use_cabinet:
             status["cabinet_at"] = time.time()
+        errs = miniapp._last.get("build_errors") or []
+        status["app_sync"] = datetime.now().strftime("%d.%m %H:%M") + (" (частично: " + "; ".join(errs)[:200] + ")" if errs else " — ок")
     except Exception as ex:
         print("miniapp sync:", ex, flush=True)
+        status["app_sync"] = datetime.now().strftime("%d.%m %H:%M") + " — ошибка: " + str(ex)[:200]
 
 
 def miniapp_actions():
@@ -306,7 +309,8 @@ def show_status():
     mode = (f"автопроверка ВКЛ, каждые {CHECK_MINUTES} мин." if auto_enabled()
             else "автопроверка ВЫКЛ — захожу в Uzum только по /check")
     tg.notify(f"Последняя проверка: {status['last_check'] or '—'}\n"
-              f"Результат: {status['last_result']}\nРежим: {mode}")
+              f"Результат: {status['last_result']}\nРежим: {mode}\n"
+              f"Мини-приложение: {status.get('app_sync') or 'ещё не обновлялось'}")
 
 
 def auto_on():

@@ -313,8 +313,23 @@ def build(with_reviews=False):
     from bot.openapi import OpenApi
     api = OpenApi()
     shops = api.shops()
-    periods, daily = _sales(api)
-    orders, counts, nearest = _orders(api)
+    prev = _last.get("snapshot") or {}
+    errors = []
+    try:
+        periods, daily = _sales(api)
+    except Exception as e:
+        errors.append(f"продажи: {e}")
+        periods, daily = prev.get("periods") or {}, prev.get("daily") or []
+    try:
+        orders, counts, nearest = _orders(api)
+    except Exception as e:
+        errors.append(f"заказы: {e}")
+        orders, counts, nearest = [], {"CREATED": 0, "PACKING": 0, "DELIVERING": 0}, None
+    try:
+        stocks = _stocks(api)
+    except Exception as e:
+        errors.append(f"остатки: {e}")
+        stocks = prev.get("stocks") or {"out": [], "low": [], "total": 0}
     if with_reviews:
         load_reviews()
         load_chats()
@@ -328,11 +343,12 @@ def build(with_reviews=False):
         "periods": periods, "daily": daily,
         "orders": orders, "orders_count": counts, "nearest_deadline": nearest,
         "orders_error": _last.get("orders_error"), "recent_orders": _last.get("recent_orders", []),
-        "stocks": _stocks(api),
+        "stocks": stocks,
         "reviews": _reviews_block(),
         "chats": _chats_block(),
     }
     _last["snapshot"] = snap
+    _last["build_errors"] = errors
     return snap
 
 
