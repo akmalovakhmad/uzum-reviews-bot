@@ -107,7 +107,7 @@ class OpenApi:
         """PDF-этикетка FBS-заказа. Возвращает bytes PDF.
         Uzum отдаёт либо сам PDF, либо JSON с PDF в base64 (payload.document и т.п.)."""
         import base64
-        r = self.http.get(f"/v1/fbs/order/{order_id}/labels/print", params={"size": size})
+        r = self.http.get(f"/v1/fbs/order/{order_id}/labels/print", params={"size": size})  # size: LARGE | BIG
         time.sleep(0.5)
         self.last_raw = f"{r.request.url}\nHTTP {r.status_code}\n{r.text[:600] if 'pdf' not in r.headers.get('content-type','') else '[PDF]'}"
         if r.status_code >= 400:
@@ -138,6 +138,39 @@ class OpenApi:
         if not pdf:
             raise OpenApiError(f"в ответе Uzum нет PDF: {str(data)[:300]}")
         return pdf
+
+    # ------------------------------------------------------------------ FBS-поставки (накладные)
+
+    def _pdf(self, path, **params):
+        """GET, который возвращает {payload:{document: base64 PDF}} → bytes."""
+        import base64
+        r = self.http.get(path, params=params)
+        time.sleep(0.5)
+        self.last_raw = f"{r.request.url}\nHTTP {r.status_code}\n{r.text[:600]}"
+        if r.status_code >= 400:
+            raise OpenApiError(f"{path} → HTTP {r.status_code}: {r.text[:200]}")
+        doc = (r.json().get("payload") or {}).get("document")
+        if isinstance(doc, list):
+            doc = doc[0] if doc else None
+        if not doc:
+            raise OpenApiError("Uzum не прислал PDF: " + r.text[:200])
+        return base64.b64decode(doc.split(",")[-1])
+
+    def invoices(self, statuses=("CREATED", "ACCEPTANCE_IN_PROGRESS"), size=20):
+        data = self.get("/v1/fbs/invoice", _repeat=True, statuses=list(statuses), page=0, size=size)
+        return data.get("payload") or []
+
+    def invoice_orders(self, invoice_id):
+        data = self.get(f"/v1/fbs/invoice/{invoice_id}/orders")
+        return [o.get("orderId") or o.get("id") for o in (data.get("payload") or [])]
+
+    def invoice_act(self, invoice_id):
+        """Акт поставки (PDF)."""
+        return self._pdf(f"/v1/fbs/invoice/{invoice_id}/print")
+
+    def invoice_acceptance(self, invoice_id):
+        """Акт приёмки (PDF) — после приёмки Uzum."""
+        return self._pdf(f"/v1/fbs/invoice/{invoice_id}/closing-documents")
 
     def orders_count(self, status="CREATED"):
         data = self.get("/v2/fbs/orders/count", shopIds=self.shop_ids(), status=status)

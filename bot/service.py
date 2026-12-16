@@ -93,6 +93,54 @@ def cmd_labels(api):
 
 
 @_openapi
+def cmd_supplies(api):
+    """FBS-поставки: акт поставки + этикетки всех заказов поставки, PDF в чат."""
+    import html
+    invs = api.invoices()
+    if not invs:
+        tg.send("🚚 Открытых FBS-поставок <b>нет</b>. Создайте поставку в кабинете: FBS заказы → «Создать поставку».")
+        return
+    size = os.getenv("LABEL_SIZE", "LARGE")
+    for inv in invs[:5]:
+        iid = inv.get("id")
+        st = (inv.get("status") or {}).get("text") or (inv.get("status") or {}).get("value") or ""
+        slot = inv.get("timeSlot") or {}
+        point = (inv.get("dropOffPoint") or {}).get("address") or (inv.get("stock") or {}).get("address") or ""
+        when = ""
+        if slot.get("timeFrom"):
+            try:
+                a = datetime.fromisoformat(slot["timeFrom"].replace("Z", "+00:00")).astimezone()
+                when = a.strftime("%d.%m %H:%M")
+            except ValueError:
+                when = slot["timeFrom"]
+        head = (f"🚚 <b>Поставка №{inv.get('number') or iid}</b> · {html.escape(st)}\n"
+                f"Заказов: {inv.get('numberOrders') or 0}" + (f" · сдать {when}" if when else "") +
+                (f"\n📍 {html.escape(point)}" if point else ""))
+        fails = []
+        try:
+            tg.send_document(f"akt_postavki_{inv.get('number') or iid}.pdf", api.invoice_act(iid), caption=head + "\n\n📄 Акт поставки")
+        except Exception as e:
+            tg.send(head)
+            fails.append("акт: " + html.escape(str(e)[:150]))
+        try:
+            ids = api.invoice_orders(iid)
+        except Exception as e:
+            ids = []
+            fails.append("заказы поставки: " + html.escape(str(e)[:150]))
+        sent = 0
+        for oid in ids[:40]:
+            try:
+                tg.send_document(f"label_{oid}.pdf", api.label(oid, size), caption=f"🏷 Заказ <b>#{oid}</b> · поставка №{inv.get('number') or iid}")
+                sent += 1
+            except Exception as e:
+                fails.append(f"#{oid}: " + html.escape(str(e)[:120]))
+        msg = f"✅ Поставка №{inv.get('number') or iid}: этикеток {sent} из {len(ids)}"
+        if fails:
+            msg += "\n⚠️ " + "\n⚠️ ".join(fails[:5]) + "\n<pre>" + html.escape(getattr(api, "last_raw", "")[:500]) + "</pre>"
+        tg.send(msg)
+
+
+@_openapi
 def cmd_raworders(api):
     """Диагностика: сколько заказов FBS в каждом статусе и сколько заказов за 7 дней по финансам (все схемы)."""
     import html
@@ -412,13 +460,14 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/labels": cmd_labels, "/rawphoto": cmd_rawphoto,
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/labels": cmd_labels, "/supplies": cmd_supplies, "/rawphoto": cmd_rawphoto,
                 "/chats": cmd_chats, "/rawchat": cmd_rawchat,
                 "/top": cmd_top}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
+            {"command": "supplies", "description": "FBS-поставки: акт + этикетки (PDF)"},
             {"command": "labels", "description": "Этикетки FBS-заказов (PDF)"},
             {"command": "raworders", "description": "Диагностика заказов"},
             {"command": "sales", "description": "Продажи за сегодня"},
