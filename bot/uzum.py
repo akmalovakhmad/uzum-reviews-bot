@@ -68,8 +68,45 @@ def _login_name(login: str) -> str:
     return "998" + digits if len(digits) == 9 else digits
 
 
+SETTINGS_FILE = Path(__file__).resolve().parent.parent / ".settings.json"
+PAUSE_HOURS = float(os.getenv("CABINET_PAUSE_HOURS", "3"))
+
+
+def _settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def _set(**kw):
+    s = _settings()
+    s.update(kw)
+    SETTINGS_FILE.write_text(json.dumps(s))
+
+
+def paused_until():
+    t = _settings().get("cabinet_pause_until", 0)
+    return t if t > time.time() else 0
+
+
+def _check_block(r):
+    """Защита Uzum ответила проверкой — ставим паузу, чтобы не продлевать блокировку новыми запросами."""
+    t = r.text or ""
+    if r.status_code in (403, 429) and ("Just a moment" in t or "cf-chl" in t
+                                        or r.headers.get("cf-mitigated") == "challenge" or r.status_code == 429):
+        until = time.time() + PAUSE_HOURS * 3600
+        _set(cabinet_pause_until=until)
+        raise UzumError(f"защита Uzum закрыла доступ к кабинету — бот сделает паузу до "
+                        f"{time.strftime('%H:%M', time.localtime(until))} и не будет туда обращаться")
+
+
 class Uzum:
     def __init__(self, login=None, password=None):
+        until = paused_until()
+        if until:
+            raise UzumError(f"кабинет на паузе до {time.strftime('%H:%M', time.localtime(until))} "
+                            f"(после блокировки защитой Uzum)")
         self.http = httpx.Client(
             base_url=API, timeout=30,
             headers={"Accept": "application/json", "Accept-Language": "ru-RU",
@@ -80,6 +117,7 @@ class Uzum:
 
     def _token_request(self, form):
         r = self.http.post("/oauth/token", headers={"Authorization": f"Basic {OAUTH_BASIC}"}, data=form)
+        _check_block(r)
         if r.status_code >= 400:
             raise UzumError(f"Вход не удался (HTTP {r.status_code}): {_why(r)}")
         data = r.json()
@@ -112,8 +150,7 @@ class Uzum:
             self._auth(force=True)
             r = self.http.request(method, path, **kw)
             time.sleep(DELAY)
-        if r.status_code == 429:
-            raise UzumError("429: Uzum временно ограничил запросы")
+        _check_block(r)
         if r.status_code >= 400:
             raise UzumError(f"{method} {path} → {r.status_code}: {_why(r)}")
         return r.json() if r.content else None
@@ -121,9 +158,14 @@ class Uzum:
     # ------------------------------------------------------------------ магазины
 
     def shops(self):
+        c = _settings().get("shops_cache")
+        if c and c.get("at", 0) > time.time() - 24 * 3600 and c.get("items"):
+            return c["items"]
         data = self.call("GET", "/seller/shop/")
         items = data if isinstance(data, list) else extract_items(data)
-        return [{"id": s.get("id"), "title": s.get("shopTitle") or s.get("title") or ""} for s in items]
+        out = [{"id": s.get("id"), "title": s.get("shopTitle") or s.get("title") or ""} for s in items]
+        _set(shops_cache={"at": time.time(), "items": out})
+        return out
 
     # ------------------------------------------------------------------ отзывы
 
@@ -132,7 +174,7 @@ class Uzum:
         return self.call("POST", "/seller/product-reviews",
                          params={"page": page, "size": size}, json=body)
 
-    def unanswered(self, shop_ids, max_pages=5, size=20):
+    def unanswered(self, shop_ids, max_pages=2, size=20):
         out = []
         for page in range(max_pages):
             items = extract_items(self.list_reviews(shop_ids, page, size))
@@ -141,7 +183,7 @@ class Uzum:
                 break
         return [r for r in out if r["id"] is not None and not r["has_reply"]]
 
-    def recent(self, shop_ids, max_pages=3, size=20):
+    def recent(self, shop_ids, max_pages=2, size=20):
         """Последние отзывы — и с ответом, и без."""
         out = []
         for page in range(max_pages):

@@ -200,7 +200,12 @@ def miniapp_sync():
     if not miniapp.enabled():
         return
     try:
-        miniapp.sync(with_reviews=os.getenv("MINIAPP_CABINET", "1") == "1")
+        # Open API — каждые MINIAPP_MINUTES; кабинет (отзывы, чаты) — не чаще раза в CABINET_MINUTES
+        due = time.time() - status.get("cabinet_at", 0) >= int(os.getenv("CABINET_MINUTES", "30")) * 60
+        use_cabinet = os.getenv("MINIAPP_CABINET", "1") == "1" and due
+        miniapp.sync(with_reviews=use_cabinet)
+        if use_cabinet:
+            status["cabinet_at"] = time.time()
     except Exception as ex:
         print("miniapp sync:", ex, flush=True)
 
@@ -353,7 +358,7 @@ def main():
         if time.time() >= next_chats:
             if auto_enabled():
                 chats_auto()   # новые сообщения покупателей — вместе с автопроверкой отзывов
-            next_chats = time.time() + int(os.getenv("CHAT_MINUTES", "3")) * 60
+            next_chats = time.time() + int(os.getenv("CHAT_MINUTES", "15")) * 60
         if time.time() >= next_actions:
             miniapp_actions()   # нажатия кнопок в мини-приложении
             next_actions = time.time() + 30

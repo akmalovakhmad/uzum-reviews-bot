@@ -223,7 +223,7 @@ def load_reviews():
     try:
         uz = Uzum()
         ids = [x["id"] for x in uz.shops()]
-        allr = uz.recent(ids, max_pages=int(os.getenv("REVIEW_PAGES", "3")))
+        allr = uz.recent(ids, max_pages=int(os.getenv("REVIEW_PAGES", "2")))
         reviews = [r for r in allr if not r["has_reply"] and str(r["id"]) not in skipped]
         _last["answered"] = [r for r in allr if r["has_reply"]][:30]
         made = 0
