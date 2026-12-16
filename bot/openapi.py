@@ -103,6 +103,42 @@ class OpenApi:
                 out += self._order_list(self.get("/v2/fbs/orders", shopIds=[sid], status=status, page=0, size=size))
         return out
 
+    def label(self, order_id, size="LARGE"):
+        """PDF-этикетка FBS-заказа. Возвращает bytes PDF.
+        Uzum отдаёт либо сам PDF, либо JSON с PDF в base64 (payload.document и т.п.)."""
+        import base64
+        r = self.http.get(f"/v1/fbs/order/{order_id}/labels/print", params={"size": size})
+        time.sleep(0.5)
+        self.last_raw = f"{r.request.url}\nHTTP {r.status_code}\n{r.text[:600] if 'pdf' not in r.headers.get('content-type','') else '[PDF]'}"
+        if r.status_code >= 400:
+            raise OpenApiError(f"этикетка #{order_id} → HTTP {r.status_code}: {r.text[:200]}")
+        if r.content[:4] == b"%PDF":
+            return r.content
+        data = r.json()
+        def find(v):
+            if isinstance(v, str) and len(v) > 100:
+                try:
+                    b = base64.b64decode(v.split(",")[-1])
+                    if b[:4] == b"%PDF":
+                        return b
+                except Exception:
+                    return None
+            if isinstance(v, dict):
+                for x in v.values():
+                    f = find(x)
+                    if f:
+                        return f
+            if isinstance(v, list):
+                for x in v:
+                    f = find(x)
+                    if f:
+                        return f
+            return None
+        pdf = find(data)
+        if not pdf:
+            raise OpenApiError(f"в ответе Uzum нет PDF: {str(data)[:300]}")
+        return pdf
+
     def orders_count(self, status="CREATED"):
         data = self.get("/v2/fbs/orders/count", shopIds=self.shop_ids(), status=status)
         return int(data.get("payload") or 0)

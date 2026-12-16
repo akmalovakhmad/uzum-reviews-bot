@@ -66,6 +66,33 @@ def cmd_orders(api):
 
 
 @_openapi
+def cmd_labels(api):
+    """Этикетки всех FBS-заказов «В сборке» (и новых) — PDF в чат."""
+    import html
+    orders = api.orders("PACKING") + api.orders("CREATED")
+    if not orders:
+        tg.send("🏷 Заказов для печати этикеток (новые и в сборке) <b>нет</b>.")
+        return
+    size = os.getenv("LABEL_SIZE", "LARGE")
+    tg.send(f"🏷 Готовлю этикетки: {len(orders)} шт.…")
+    ok, fails = 0, []
+    for o in orders[:30]:
+        oid = o.get("id")
+        try:
+            pdf = api.label(oid, size)
+            items = ", ".join((i.get("skuTitle") or i.get("productTitle") or "")[:40] for i in (o.get("orderItems") or [])[:3])
+            tg.send_document(f"label_{oid}.pdf", pdf, caption=f"🏷 Заказ <b>#{oid}</b>\n{html.escape(items)}")
+            ok += 1
+        except Exception as e:
+            fails.append(f"#{oid}: {html.escape(str(e)[:150])}")
+    msg = f"✅ Этикеток отправлено: {ok}"
+    if fails:
+        msg += "\n\n⚠️ Не получилось:\n" + "\n".join(fails[:5])
+        msg += "\n\n<pre>" + html.escape(getattr(api, "last_raw", "")[:700]) + "</pre>"
+    tg.send(msg)
+
+
+@_openapi
 def cmd_raworders(api):
     """Диагностика: сколько заказов FBS в каждом статусе и сколько заказов за 7 дней по финансам (все схемы)."""
     import html
@@ -385,13 +412,14 @@ def main():
                 "/auto_on": auto_on, "/auto_off": auto_off,
                 "/orders": cmd_orders, "/sales": cmd_sales, "/yesterday": cmd_yesterday,
                 "/stocks": cmd_stocks, "/notify_on": notify_on, "/notify_off": notify_off,
-                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/rawphoto": cmd_rawphoto,
+                "/sheet": cmd_sheet, "/app": cmd_app, "/rawsales": cmd_rawsales, "/raworders": cmd_raworders, "/labels": cmd_labels, "/rawphoto": cmd_rawphoto,
                 "/chats": cmd_chats, "/rawchat": cmd_rawchat,
                 "/top": cmd_top}
     try:   # меню команд у кнопки «/» в Telegram
         tg.api("setMyCommands", commands=[
             {"command": "app", "description": "Открыть мини-приложение магазина"},
             {"command": "orders", "description": "Новые заказы, ожидающие сборки"},
+            {"command": "labels", "description": "Этикетки FBS-заказов (PDF)"},
             {"command": "raworders", "description": "Диагностика заказов"},
             {"command": "sales", "description": "Продажи за сегодня"},
             {"command": "yesterday", "description": "Продажи за вчера"},

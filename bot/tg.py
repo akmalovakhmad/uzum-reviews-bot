@@ -172,3 +172,17 @@ def parse_draft(message_text):
         review, rest = review.split(REPLY_MARK, 1)
         reply = rest.split("ID:", 1)[0].strip()
     return rid, reply, review.strip()
+
+
+def send_document(filename, content, caption=None, chat_id=None):
+    """Отправить файл (например, PDF с этикетками) в чат владельца."""
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    data = {"chat_id": chat_id or os.environ["TELEGRAM_CHAT_ID"]}
+    if caption:
+        data.update(caption=caption, parse_mode="HTML")
+    r = httpx.post(f"https://api.telegram.org/bot{token}/sendDocument", data=data,
+                   files={"document": (filename, content, "application/pdf")}, timeout=60)
+    res = r.json()
+    if not res.get("ok"):
+        raise RuntimeError("Telegram sendDocument: " + str(res.get("description")))
+    return res["result"]
