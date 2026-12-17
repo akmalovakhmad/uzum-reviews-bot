@@ -50,7 +50,7 @@ def _png(img):
     return ImageReader(io.BytesIO(b.getvalue()))
 
 
-def impose(images, c, cell_mm):
+def impose(images, c, cell_mm, trim=True):
     """Разложить картинки этикеток на листы A4 сеткой ячеек cell_mm по центру листа."""
     if not images:
         return
@@ -64,11 +64,14 @@ def impose(images, c, cell_mm):
             c.showPage()
         col, row = k % cols, k // cols
         x, y = mx + col * cw, A4_H - my - (row + 1) * ch
-        img = _trim(img)
+        if trim:
+            img = _trim(img)
         if (img.width > img.height) != (cw > ch):      # поперёк ячейки — развернуть
             img = img.rotate(TURN, expand=True)
         s = min(cw / img.width, ch / img.height)
         w, h = img.width * s, img.height * s
+        if not trim and abs((img.width / img.height) - (cw / ch)) < 0.08 * (cw / ch):
+            w, h = cw, ch    # пропорции совпадают — ровно во всю ячейку
         c.drawImage(_png(img), x + (cw - w) / 2, y + (ch - h) / 2, w, h)
         c.setStrokeGray(0.82)
         c.setLineWidth(0.25)
@@ -85,7 +88,7 @@ def _labels_pdf(sku_pdf, order_pdfs):
         return None
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(A4_W, A4_H))
-    impose(sku_imgs, c, SKU_SIZE)
+    impose(sku_imgs, c, SKU_SIZE, trim=False)   # страница Uzum = 48,5×25,4 целиком, без обрезки
     impose(order_imgs, c, ORDER_SIZE)
     for im in sheets:   # Uzum сам прислал лист A4 — как есть
         c.drawImage(_png(im), 0, 0, A4_W, A4_H)
