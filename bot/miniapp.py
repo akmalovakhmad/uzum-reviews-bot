@@ -224,10 +224,44 @@ def _stocks(api):
 
 def _review_item(rv, drafts):
     d = rv.get("date")
-    date = _ts(d).strftime("%d.%m.%Y") if isinstance(d, (int, float)) and _ts(d) else ""
+    date = _ts(d).strftime("%d.%m.%Y") if isinstance(d, (int, float)) and _ts(d) else \
+        (_last.get("restored_dates") or {}).get(str(rv["id"]), "")
     return {"id": rv["id"], "rating": rv["rating"], "product": rv["product"], "variant": rv["characteristics"],
             "customer": rv["customer"], "date": date, "content": rv["content"], "pros": rv["pros"],
-            "cons": rv["cons"], "draft": drafts.get(str(rv["id"]), "")}
+            "cons": rv["cons"], "draft": drafts.get(str(rv["id"]), ""),
+            "draft_error": (_settings().get("draft_errors") or {}).get(str(rv["id"]))}
+
+
+def _draft_review(rv, hint=""):
+    """Черновик ответа ИИ; ошибка сохраняется и видна в приложении, а не теряется в логе."""
+    from bot.ai import write_reply
+    rid = str(rv["id"])
+    s = _settings()
+    drafts, errs = s.get("drafts", {}), s.get("draft_errors", {})
+    try:
+        drafts[rid] = write_reply(rv, hint=hint)
+        errs.pop(rid, None)
+        ok = True
+    except Exception as e:
+        errs[rid] = str(e)[:200]
+        print("draft:", e, flush=True)
+        ok = False
+    _save(drafts=drafts, draft_errors=errs)
+    return ok
+
+
+def fill_missing_drafts(limit=3):
+    """Дописать черновики, которых нет (не ждёт обновления из кабинета)."""
+    s = _settings()
+    drafts, errs = s.get("drafts", {}), s.get("draft_errors", {})
+    made = 0
+    for rv in _last.get("reviews") or []:
+        rid = str(rv["id"])
+        if rid in drafts or rid in errs or made >= limit:
+            continue
+        _draft_review(rv)
+        made += 1
+    return made
 
 
 def load_reviews():
@@ -246,14 +280,12 @@ def load_reviews():
         made = 0
         for rv in reviews:
             if str(rv["id"]) not in drafts and made < 8:
-                try:
-                    drafts[str(rv["id"])] = write_reply(rv)
-                    made += 1
-                except Exception as e:
-                    print("draft:", e, flush=True)
+                _draft_review(rv)
+                made += 1
         live = {str(r["id"]) for r in reviews}
-        drafts = {k: v for k, v in drafts.items() if k in live}
-        _save(drafts=drafts)
+        s2 = _settings()
+        _save(drafts={k: v for k, v in s2.get("drafts", {}).items() if k in live},
+              draft_errors={k: v for k, v in (s2.get("draft_errors") or {}).items() if k in live})
         _last["reviews"] = reviews
         _last["reviews_error"] = None
     except Exception as e:
@@ -370,7 +402,30 @@ def push(snap=None):
         raise RuntimeError(f"Apps Script: {r}")
 
 
+def _restore_reviews():
+    """После перезапуска бота: взять отзывы из последнего снимка, чтобы кнопки работали сразу."""
+    if _last.get("reviews") is not None:
+        return
+    try:
+        snap = _last.get("snapshot") or store("get_snapshot").get("snapshot") or {}
+    except Exception:
+        return
+    items = (snap.get("reviews") or {}).get("items") or []
+    if items:
+        _last["reviews"] = [{"id": it["id"], "rating": it.get("rating"), "product": it.get("product", ""),
+                             "characteristics": it.get("variant", ""), "customer": it.get("customer", ""),
+                             "content": it.get("content", ""), "pros": it.get("pros", ""), "cons": it.get("cons", ""),
+                             "has_reply": False, "date": None} for it in items]
+        _last["reviews_error"] = None
+        _last["restored_dates"] = {str(it["id"]): it.get("date", "") for it in items}
+
+
 def sync(with_reviews=False):
+    _restore_reviews()
+    try:
+        fill_missing_drafts()
+    except Exception as e:
+        print("drafts:", e, flush=True)
     push(build(with_reviews))
 
 
@@ -401,14 +456,28 @@ def process_actions(with_reviews_on_refresh=True):
                 _save(skipped=(s.get("skipped", []) + [rid])[-2000:])
                 changed = True
             elif t == "regenerate_review":
-                from bot.ai import write_reply
+                _restore_reviews()
                 rv = next((x for x in (_last["reviews"] or []) if str(x["id"]) == rid), None)
+                if not rv:   # после перезапуска отзывы ещё не загружены — берём из последнего снимка
+                    it = next((x for x in ((_last.get("snapshot") or {}).get("reviews", {}).get("items") or [])
+                               if str(x["id"]) == rid), None)
+                    if it:
+                        rv = {"id": it["id"], "rating": it.get("rating"), "product": it.get("product", ""),
+                              "characteristics": it.get("variant", ""), "customer": it.get("customer", ""),
+                              "content": it.get("content", ""), "pros": it.get("pros", ""), "cons": it.get("cons", ""),
+                              "has_reply": False}
+                        _last["reviews"] = (_last["reviews"] or []) + [rv]
                 if rv:
+                    old = _settings().get("drafts", {}).get(rid, "")
+                    if not _draft_review(rv, hint=old):
+                        tg.notify(f"⚠️ ИИ не смог написать ответ на отзыв #{rid}: "
+                                  f"{(_settings().get('draft_errors') or {}).get(rid, '')}")
+                else:
                     s = _settings()
-                    drafts = s.get("drafts", {})
-                    drafts[rid] = write_reply(rv, hint=drafts.get(rid, ""))
-                    _save(drafts=drafts)
-                    changed = True
+                    errs = s.get("draft_errors", {})
+                    errs[rid] = "отзыв ещё не загружен — нажмите ↻ и попробуйте снова"
+                    _save(draft_errors=errs)
+                changed = True
             elif t in ("send_chat", "skip_chat", "regenerate_chat"):
                 from bot import chats
                 cid = str(act.get("chat_id") or "")

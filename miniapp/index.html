@@ -304,7 +304,7 @@ function vReviews(d) {
     <p style="font-size:14px;line-height:1.55;color:#E4E4EA;white-space:pre-line">${esc(body)}</p>
     <div style="border-radius:20px;padding:14px;background:#7000FF1F;border:1px solid #7000FF55;display:flex;flex-direction:column;gap:8px">
       <span style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--violet-soft)">${ic('spark', 16, 2)}Ответ ИИ · ${ed ? 'редактирование' : 'черновик'}</span>
-      ${ed ? `<textarea id="ed-${esc(x.id)}" aria-label="Текст ответа">${esc(x.draft)}</textarea>` : `<p style="font-size:14px;line-height:1.55;color:#F1EAFF">${esc(x.draft || 'Черновик готовится…')}</p>`}
+      ${ed ? `<textarea id="ed-${esc(x.id)}" aria-label="Текст ответа">${esc(x.draft)}</textarea>` : `<p style="font-size:14px;line-height:1.55;color:#F1EAFF">${x.draft ? esc(x.draft) : (x.draft_error ? '<span style="color:var(--red)">ИИ не смог написать черновик: ' + esc(x.draft_error) + '</span><br><span style="color:var(--muted);font-size:13px">Нажмите «Другой вариант» или ✏️ и напишите сами.</span>' : 'Черновик готовится…')}</p>`}
     </div>
     ${pend ? `<div class="btn ghost" style="cursor:default">${ic('clock', 18)}${esc(pend)}</div>` : `<div style="display:flex;gap:8px">
       <button class="btn lime" style="flex:1;min-height:52px" onclick="act('send_review','${esc(x.id)}')">${ic('send', 18, 2.2)}Отправить</button>
@@ -391,6 +391,7 @@ async function act(type, id) {
   const text = type === 'send_review' ? (document.getElementById('ed-' + id)?.value ?? S.data.reviews.items.find(x => String(x.id) === String(id))?.draft) : null;
   if (type === 'send_review' && !text?.trim()) return toast('Ответ пустой');
   const before = S.data.reviews.items.find(x => String(x.id) === String(id))?.draft;
+  const errBefore = S.data.reviews.items.find(x => String(x.id) === String(id))?.draft_error;
   S.pending[id] = { send_review: 'Отправляю ответ…', skip_review: 'Пропускаю…', regenerate_review: 'ИИ пишет другой вариант…' }[type];
   S.editing = null; render();
   try {
@@ -401,8 +402,12 @@ async function act(type, id) {
     const t = setInterval(async () => {
       n++; await load(true);
       const still = S.data?.reviews.items.find(x => String(x.id) === String(id));
-      const done = !still || (type === 'regenerate_review' && still.draft !== before) || n > 12;
-      if (done) { delete S.pending[id]; clearInterval(t); render(); }
+      const errNow = still?.draft_error;
+      const done = !still || (type === 'regenerate_review' && (still.draft !== before || (errNow && errNow !== errBefore))) || n > 9;
+      if (done) {
+        delete S.pending[id]; clearInterval(t); render();
+        if (type === 'regenerate_review' && still && still.draft === before) toast(errNow ? 'ИИ не смог написать ответ' : 'Пока не получилось — попробуйте ещё раз');
+      }
     }, 10000);
   } catch (e) { delete S.pending[id]; render(); tg?.HapticFeedback?.notificationOccurred('error'); toast('Ошибка: ' + e.message); }
 }
