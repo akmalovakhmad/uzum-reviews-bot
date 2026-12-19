@@ -22,6 +22,7 @@ SKU_SIZE = (48.5, 25.4)  # этикетка товара Uzum, мм
 ORDER_SIZE = tuple(float(x) for x in os.getenv("ORDER_LABEL_MM", "43x25").lower().split("x"))
 # в какую сторону поворачивать этикетку, если она поперёк ячейки: -90 (по часовой) или 90
 TURN = int(os.getenv("LABEL_TURN", "-90"))
+ORDER_GAP = float(os.getenv("ORDER_LABEL_GAP_MM", "5"))   # расстояние между этикетками заказов, мм
 
 
 def _images(pdf_bytes):
@@ -50,20 +51,22 @@ def _png(img):
     return ImageReader(io.BytesIO(b.getvalue()))
 
 
-def impose(images, c, cell_mm, trim=True):
+def impose(images, c, cell_mm, trim=True, gap_mm=0):
     """Разложить картинки этикеток на листы A4 сеткой ячеек cell_mm по центру листа."""
     if not images:
         return
     cw, ch = cell_mm[0] * MM, cell_mm[1] * MM
-    cols = max(1, int((A4_W - 2 * MARGIN + 0.1) // cw))
-    rows = max(1, int((A4_H - 2 * MARGIN + 0.1) // ch))
-    mx, my = (A4_W - cols * cw) / 2, (A4_H - rows * ch) / 2
+    g = gap_mm * MM
+    cols = max(1, int((A4_W - 2 * MARGIN + g + 0.1) // (cw + g)))
+    rows = max(1, int((A4_H - 2 * MARGIN + g + 0.1) // (ch + g)))
+    mx = (A4_W - cols * cw - (cols - 1) * g) / 2
+    my = (A4_H - rows * ch - (rows - 1) * g) / 2
     for n, img in enumerate(images):
         k = n % (cols * rows)
         if k == 0 and n:
             c.showPage()
         col, row = k % cols, k // cols
-        x, y = mx + col * cw, A4_H - my - (row + 1) * ch
+        x, y = mx + col * (cw + g), A4_H - my - (row + 1) * ch - row * g
         if trim:
             img = _trim(img)
         if (img.width > img.height) != (cw > ch):      # поперёк ячейки — развернуть
@@ -73,9 +76,16 @@ def impose(images, c, cell_mm, trim=True):
         if not trim and abs((img.width / img.height) - (cw / ch)) < 0.08 * (cw / ch):
             w, h = cw, ch    # пропорции совпадают — ровно во всю ячейку
         c.drawImage(_png(img), x + (cw - w) / 2, y + (ch - h) / 2, w, h)
-        c.setStrokeGray(0.82)
-        c.setLineWidth(0.25)
-        c.rect(x, y, cw, ch)    # линия реза
+        if g:   # отдельные этикетки: пунктир реза посередине промежутка
+            c.setStrokeGray(0.55)
+            c.setLineWidth(0.4)
+            c.setDash(3, 2)
+            c.rect(x - g / 2, y - g / 2, cw + g, ch + g)
+            c.setDash()
+        else:   # лист наклеек: тонкая рамка
+            c.setStrokeGray(0.82)
+            c.setLineWidth(0.25)
+            c.rect(x, y, cw, ch)
     c.showPage()
 
 
@@ -89,7 +99,7 @@ def _labels_pdf(sku_pdf, order_pdfs):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(A4_W, A4_H))
     impose(sku_imgs, c, SKU_SIZE, trim=False)   # страница Uzum = 48,5×25,4 целиком, без обрезки
-    impose(order_imgs, c, ORDER_SIZE)
+    impose(order_imgs, c, ORDER_SIZE, gap_mm=ORDER_GAP)
     for im in sheets:   # Uzum сам прислал лист A4 — как есть
         c.drawImage(_png(im), 0, 0, A4_W, A4_H)
         c.showPage()
